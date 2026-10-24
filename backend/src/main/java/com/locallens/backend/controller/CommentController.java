@@ -22,7 +22,10 @@ import com.locallens.backend.repository.CommentRepository;
 import com.locallens.backend.repository.PostRepository;
 import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.AiService;
+<<<<<<< HEAD
 import com.locallens.backend.service.PostService;
+=======
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
 @RestController
 @RequestMapping("/api/comments")
@@ -41,10 +44,14 @@ public class CommentController {
     @Autowired
     private AiService aiService;
 
+<<<<<<< HEAD
     @Autowired
     private PostService postService;
 
     // GET comments + support/dispute counts
+=======
+    // GET all comments for a post + credibility stats
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
     @GetMapping("/post/{postId}")
     public ResponseEntity<Map<String, Object>> getComments(@PathVariable Long postId) {
         List<Comment> comments = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
@@ -52,6 +59,10 @@ public class CommentController {
         Long supports = commentRepository.countByPostIdAndAiVerdict(postId, "Supports");
         Long disputes = commentRepository.countByPostIdAndAiVerdict(postId, "Disputes");
 
+<<<<<<< HEAD
+=======
+        // Calculate likelihood based on comment ratio
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
         String likelihood;
         long total = supports + disputes;
         if (total == 0) {
@@ -68,16 +79,27 @@ public class CommentController {
         response.put("supports", supports);
         response.put("disputes", disputes);
         response.put("likelihood", likelihood);
+<<<<<<< HEAD
         return ResponseEntity.ok(response);
     }
 
     // ADD comment: login required, ONE comment per user, reporters can't comment on their own incident
     @PostMapping("/post/{postId}")
     public ResponseEntity<?> addComment(
+=======
+
+        return ResponseEntity.ok(response);
+    }
+
+    // POST a new comment - AI analyzes it automatically!
+    @PostMapping("/post/{postId}")
+    public ResponseEntity<Comment> addComment(
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
         @PathVariable Long postId,
         @RequestBody Map<String, String> body,
         @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
+<<<<<<< HEAD
         Map<String, String> error = new HashMap<>();
 
         String email = getEmailOrNull(authHeader);
@@ -118,15 +140,42 @@ public class CommentController {
         comment.setText(text.trim());
         comment.setCommentedBy(email);
         comment.setAiVerdict(aiService.analyzeComment(post.getContent(), text.trim()));
+=======
+        Post post = postRepository.findById(postId)
+            .orElseThrow(() -> new RuntimeException("Post not found"));
+
+        Comment comment = new Comment();
+        comment.setPostId(postId);
+        comment.setText(body.get("text"));
+
+        // Get who commented
+        String email = "anonymous";
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            try {
+                email = jwtUtil.extractEmail(authHeader.substring(7));
+            } catch (Exception e) {
+                email = "anonymous";
+            }
+        }
+        comment.setCommentedBy(email);
+
+        // AI analyzes if comment supports or disputes the post
+        comment.setAiVerdict(aiService.analyzeComment(post.getContent(), comment.getText()));
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
         return ResponseEntity.ok(commentRepository.save(comment));
     }
 
+<<<<<<< HEAD
+=======
+    // DELETE comment
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteComment(@PathVariable Long id) {
         commentRepository.deleteById(id);
         return ResponseEntity.ok().build();
     }
+<<<<<<< HEAD
 
     private String getEmailOrNull(String authHeader) {
         if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;
@@ -136,4 +185,6 @@ public class CommentController {
             return null;
         }
     }
+=======
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 }

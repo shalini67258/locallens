@@ -20,7 +20,11 @@ import com.locallens.backend.service.EmailService;
 
 @RestController
 @RequestMapping("/api/auth")
+<<<<<<< HEAD
 @CrossOrigin(origins = {"http://localhost:3000", "http://localhost:8080"})
+=======
+@CrossOrigin(origins = {"http://localhost:3000", "https://locallens-nccs.onrender.com"})
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 public class AuthController {
 
     @Autowired

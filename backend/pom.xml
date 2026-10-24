@@ -95,6 +95,7 @@
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-mail</artifactId>
 </dependency>
+<<<<<<< HEAD
 <dependency>
     <groupId>com.drewnoakes</groupId>
     <artifactId>metadata-extractor</artifactId>
@@ -102,6 +103,8 @@
 </dependency>
 
     
+=======
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
     </dependencies>
 

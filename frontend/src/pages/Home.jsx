@@ -71,7 +71,11 @@ function Home() {
   const fetchAiSummary = async () => {
     try {
       setLoadingSummary(true);
+<<<<<<< HEAD
       const res = await fetch('http://localhost:8080/api/posts/summary');
+=======
+      const res = await fetch('https://locallens-backend-6p3m.onrender.com/api/posts/summary');
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
       const data = await res.json();
       setAiSummary(data.summary);
     } catch (error) {
@@ -380,7 +384,11 @@ function Home() {
               <p className="text-gray-400 text-sm mt-1">Areas Active</p>
             </div>
             <div className="bg-white/5 border border-white/10 rounded-3xl p-5 backdrop-blur-xl hover:bg-white/10 transition">
+<<<<<<< HEAD
               <h2 className="text-3xl font-black text-purple-400">{stats.verifiedPercent || 0}%</h2>
+=======
+              <h2 className="text-3xl font-black text-purple-400">{stats.totalPosts > 0 ? '98%' : '0%'}</h2>
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
               <p className="text-gray-400 text-sm mt-1">AI Verified</p>
             </div>
           </div>

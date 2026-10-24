@@ -6,7 +6,11 @@
 ![Groq AI](https://img.shields.io/badge/Groq%20AI-LLaMA%203.3%2070B-purple?style=for-the-badge)
 ![Deployed](https://img.shields.io/badge/Deployed%20on-Render-46E3B7?style=for-the-badge&logo=render)
 
+<<<<<<< HEAD
 ### 👉 [Live Demo](http://localhost:8080)
+=======
+### 👉 [Live Demo](https://locallens-nccs.onrender.com)
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
 ---
 
@@ -127,5 +131,9 @@ JNTUH R22 | 2023–2027 | Full Stack + AI Integration
 
 <div align="center">
 <b>🌍 LocalLens — Built for Every Indian City, Powered by AI</b><br>
+<<<<<<< HEAD
 <a href="http://localhost:8080">Live Demo</a> · <a href="https://github.com/shalini67258">GitHub</a> · <a href="https://linkedin.com/in/shalini-aligeti-2151292b4">LinkedIn</a>
+=======
+<a href="https://locallens-nccs.onrender.com">Live Demo</a> · <a href="https://github.com/shalini67258">GitHub</a> · <a href="https://linkedin.com/in/shalini-aligeti-2151292b4">LinkedIn</a>
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 </div>

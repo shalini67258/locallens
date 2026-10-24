@@ -1,6 +1,15 @@
 package com.locallens.backend.model;
 
+<<<<<<< HEAD
 import jakarta.persistence.*;
+=======
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+>>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 import lombok.Data;
 
 @Entity
