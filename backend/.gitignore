@@ -1,0 +1,29 @@
+# --- Dependencies ---
+node_modules/
+
+# --- Environment Variables (CRITICAL) ---
+.env
+.env.local
+.env.*.local
+
+# --- Build & Output Folders ---
+dist/
+build/
+out/
+*.log
+
+# --- VS Code & IDE ---
+.vscode/
+.idea/
+*.iml
+*.iws
+
+# --- Java (If applicable) ---
+target/
+.classpath
+.project
+.settings/
+.mvn/
+# Backend junk to ignore
+/backend/target/
+/backend/src/main/resources/application.properties
