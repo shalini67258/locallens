@@ -9,10 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-<<<<<<< HEAD
 import jakarta.persistence.Transient;
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 import lombok.Data;
 
 @Entity
@@ -42,19 +39,15 @@ public class Post {
     @Column(name = "credibility")
     private String credibility = "Unverified";
 
-<<<<<<< HEAD
     @Column(name = "severity")
     private String severity = "Unrated";
 
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
     @Column(name = "confirmed_count")
     private int confirmedCount = 0;
 
     @Column(name = "denied_count")
     private int deniedCount = 0;
 
-<<<<<<< HEAD
     // ---------- photo evidence ----------
     @Column(name = "image_url", length = 500)
     private String imageUrl;
@@ -96,28 +89,3 @@ public class Post {
         this.createdAt = LocalDateTime.now();
     }
 }
-=======
-    @Column(name = "image_url", length = 500)
-    private String imageUrl;
-
-    @Column(columnDefinition = "integer default 0")
-    private Integer upvotes = 0;
-
-    
-      @Column(name = "severity")
-private String severity = "Medium";
-
-
-   @Column(name = "created_at")
-private LocalDateTime createdAt;
-
-@jakarta.persistence.Transient
-private int similarCount = 0;
-
-@PrePersist
-public void prePersist() {
-    this.createdAt = LocalDateTime.now();
-}
-      
-    }
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0

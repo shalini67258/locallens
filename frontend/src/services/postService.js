@@ -1,5 +1,3 @@
-<<<<<<< HEAD
-
 export const SERVER_URL = 'http://localhost:8080';
 const BASE_URL = `${SERVER_URL}/api`;
 
@@ -8,36 +6,26 @@ const authHeader = () => {
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
-const jsonHeaders = () => ({
-  'Content-Type': 'application/json',
-  ...authHeader()
-});
+const jsonHeaders = () => ({ 'Content-Type': 'application/json', ...authHeader() });
 
 // Turns backend {"error": "..."} responses into real Error messages
 const handle = async (response, fallback) => {
   if (!response.ok) {
     let message = fallback;
-
     try {
       const err = await response.json();
       message = err.error || fallback;
     } catch (e) {}
-
     throw new Error(message);
   }
-
   return response.json();
 };
-=======
-const BASE_URL = 'https://locallens-backend-6p3m.onrender.com/api';
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
 export const getAllPosts = async () => {
   const response = await fetch(`${BASE_URL}/posts`);
   return response.json();
 };
 
-<<<<<<< HEAD
 export const getMergedPosts = async () => {
   const response = await fetch(`${BASE_URL}/posts/merged`);
   return response.json();
@@ -49,7 +37,6 @@ export const createPost = async (post) => {
     headers: jsonHeaders(),
     body: JSON.stringify(post)
   });
-
   return handle(response, 'Could not create post');
 };
 
@@ -58,7 +45,6 @@ export const upvotePost = async (id) => {
     method: 'PUT',
     headers: authHeader()
   });
-
   return handle(response, 'Could not upvote');
 };
 
@@ -67,7 +53,6 @@ export const confirmPost = async (id) => {
     method: 'PUT',
     headers: authHeader()
   });
-
   return handle(response, 'Could not confirm');
 };
 
@@ -76,7 +61,6 @@ export const denyPost = async (id) => {
     method: 'PUT',
     headers: authHeader()
   });
-
   return handle(response, 'Could not deny');
 };
 
@@ -85,10 +69,7 @@ export const deletePost = async (id) => {
     method: 'DELETE',
     headers: authHeader()
   });
-
-  if (!response.ok) {
-    throw new Error('Could not delete');
-  }
+  if (!response.ok) throw new Error('Could not delete');
 };
 
 export const editPost = async (id, post) => {
@@ -97,74 +78,20 @@ export const editPost = async (id, post) => {
     headers: jsonHeaders(),
     body: JSON.stringify(post)
   });
-
   return handle(response, 'Could not edit post');
 };
 
 export const getComments = async (postId) => {
   const response = await fetch(`${BASE_URL}/comments/post/${postId}`);
-=======
-export const createPost = async (post) => {
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL}/posts`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    },
-    body: JSON.stringify(post)
-  });
-  return response.json();
-};
-
-export const upvotePost = async (id) => {
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL}/posts/${id}/upvote`, {
-    method: 'PUT',
-    headers: { 'Authorization': `Bearer ${token}` }
-  });
-  if (!response.ok) {
-    const err = await response.json();
-    throw new Error(err.error || 'Failed to upvote');
-  }
-  return response.json();
-};
-
-export const deletePost = async (id) => {
-  const token = localStorage.getItem('locallens_token');
-  await fetch(`${BASE_URL}/posts/${id}`, {
-    method: 'DELETE',
-    headers: { 'Authorization': `Bearer ${token}` }
-  });
-};
-
-export const editPost = async (id, post) => {
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL}/posts/${id}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    },
-    body: JSON.stringify(post)
-  });
-  return response.json();
-};
-
-export const getComments = async (postId) => {
-  const response = await fetch(`${BASE_URL.replace('/api', '')}/api/comments/post/${postId}`);
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
   return response.json();
 };
 
 export const addComment = async (postId, text) => {
-<<<<<<< HEAD
   const response = await fetch(`${BASE_URL}/comments/post/${postId}`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ text })
   });
-
   return handle(response, 'Could not add comment');
 };
 
@@ -179,67 +106,41 @@ export const uploadPostImage = async (postId, file, source) => {
     headers: authHeader(),
     body: formData
   });
-
   return handle(response, 'Image upload failed');
 };
 
-// Works for old posts ("/uploads/x.jpg") and new ones.
-// Loads relative image paths through the backend photo API.
+// Works for old posts ("/uploads/x.jpg") and new ones - always loads via the API
 export const imageSrc = (url) => {
   if (!url) return '';
-
   if (url.startsWith('http')) return url;
-
   const fileName = url.split('/').pop();
-
   return `${BASE_URL}/posts/photo/${fileName}`;
 };
-=======
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL.replace('/api', '')}/api/comments/post/${postId}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    },
-    body: JSON.stringify({ text })
+
+// ---------- AREA FEATURES ----------
+
+// New reports in the user's city since their last visit (since = serverTime we stored earlier)
+export const getAreaAlerts = async (city, since) => {
+  const params = new URLSearchParams({ city });
+  if (since) params.append('since', since);
+  const response = await fetch(`${BASE_URL}/posts/alerts?${params.toString()}`, {
+    headers: authHeader()
   });
-  return response.json();
+  return handle(response, 'Could not load alerts');
 };
 
-export const confirmPost = async (id) => {
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL}/posts/${id}/confirm`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    }
-  });
-  if (!response.ok) {
-    const err = await response.json();
-    throw new Error(err.error || 'Failed to confirm');
-  }
-  return response.json();
+// The saved profile (name, email, city) from the database
+export const fetchMyProfile = async () => {
+  const response = await fetch(`${BASE_URL}/user/me`, { headers: authHeader() });
+  return handle(response, 'Could not load profile');
 };
 
-export const denyPost = async (id) => {
-  const token = localStorage.getItem('locallens_token');
-  const response = await fetch(`${BASE_URL}/posts/${id}/deny`, {
+// Save the city permanently in the database
+export const saveMyCity = async (city) => {
+  const response = await fetch(`${BASE_URL}/user/city`, {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    }
+    headers: jsonHeaders(),
+    body: JSON.stringify({ city })
   });
-  if (!response.ok) {
-    const err = await response.json();
-    throw new Error(err.error || 'Failed to deny');
-  }
-  return response.json();
+  return handle(response, 'Could not save city');
 };
-export const getMergedPosts = async () => {
-  const response = await fetch(`${BASE_URL}/posts/merged`);
-  return response.json();
-};
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0

@@ -163,7 +163,7 @@ public class ChatService {
 
         if (answer == null) {
             response.put("answer",
-                "⚠️ The AI assistant could not be reached right now, so here are the matching reports "
+                "âš ï¸ The AI assistant could not be reached right now, so here are the matching reports "
                 + "exactly as stored. Check each verdict before acting.");
             response.put("usedAi", false);
         } else {

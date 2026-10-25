@@ -15,8 +15,8 @@ public class EmailService {
     public void sendWelcomeEmail(String toEmail, String name) {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
-        message.setSubject("Welcome to LocalLens! 🌍");
-        message.setText("Hi " + name + ",\n\nWelcome to LocalLens — your hyperlocal community alert network!\n\n" +
+        message.setSubject("Welcome to LocalLens! ðŸŒ");
+        message.setText("Hi " + name + ",\n\nWelcome to LocalLens â€” your hyperlocal community alert network!\n\n" +
                 "You'll now get real-time updates and emergency alerts for your area.\n\n" +
                 "Stay informed, stay safe.\n\n- The LocalLens Team");
         mailSender.send(message);
@@ -25,7 +25,7 @@ public class EmailService {
     public void sendEmergencyAlert(String toEmail, String area, String content, String category) {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
-        message.setSubject("🚨 LocalLens Alert: " + category + " in " + area);
+        message.setSubject("ðŸš¨ LocalLens Alert: " + category + " in " + area);
         message.setText("A new " + category + " update was reported in your area (" + area + "):\n\n" +
                 content + "\n\nStay safe and informed with LocalLens.");
         mailSender.send(message);

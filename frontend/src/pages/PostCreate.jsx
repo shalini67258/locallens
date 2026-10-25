@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPost, uploadPostImage } from '../services/postService';
@@ -18,19 +17,6 @@ function PostCreate() {
   const [cameraError, setCameraError] = useState('');
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-=======
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { createPost } from '../services/postService';
-
-function PostCreate() {
-  const navigate = useNavigate();
-  const [voiceLang, setVoiceLang] = useState('en-IN');
-  const [isListening, setIsListening] = useState(false);
-  const [selectedImage, setSelectedImage] = useState(null);
-  const [imagePreview, setImagePreview] = useState(null);
-  const [translating, setTranslating] = useState(false);
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
   const now = new Date();
   const timePosted = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
@@ -44,7 +30,6 @@ function PostCreate() {
   const [locationSuggestions, setLocationSuggestions] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
 
-<<<<<<< HEAD
   // Attach the camera stream to the <video> once the camera window is on screen
   useEffect(() => {
     if (showCamera && videoRef.current && streamRef.current) {
@@ -60,8 +45,6 @@ function PostCreate() {
     };
   }, []);
 
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
   const suggestions = {
     Emergency: [
       'Major power cut in this area, no electricity since morning!',
@@ -162,7 +145,6 @@ function PostCreate() {
     }
   };
 
-<<<<<<< HEAD
   // ---------------- PHOTO: LIVE CAMERA ----------------
   const openCamera = async () => {
     setCameraError('');
@@ -228,16 +210,6 @@ function PostCreate() {
   };
 
   // ---------------- VOICE ----------------
-=======
-  const handleImageSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    setSelectedImage(file);
-    setImagePreview(URL.createObjectURL(file));
-  };
-
-  // VOICE POST - fixed version with proper error handling
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
   const handleVoice = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -251,7 +223,6 @@ function PostCreate() {
       return;
     }
 
-<<<<<<< HEAD
     navigator.mediaDevices?.getUserMedia({ audio: true })
       .then((stream) => {
         stream.getTracks().forEach(t => t.stop()); // permission granted, release the mic
@@ -259,15 +230,6 @@ function PostCreate() {
       })
       .catch(() => {
         alert('Microphone access denied! Click the 🔒 icon next to the URL bar and allow the microphone.');
-=======
-    // Request microphone permission explicitly first
-    navigator.mediaDevices?.getUserMedia({ audio: true })
-      .then(() => {
-        startRecognition(SpeechRecognition);
-      })
-      .catch(() => {
-        alert('Microphone access denied! Please allow microphone permission in your browser settings (click the 🔒 icon next to the URL bar).');
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
       });
   };
 
@@ -278,13 +240,7 @@ function PostCreate() {
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
-<<<<<<< HEAD
     recognition.onstart = () => setIsListening(true);
-=======
-    recognition.onstart = () => {
-      setIsListening(true);
-    };
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
     recognition.onresult = async (event) => {
       const spokenText = event.results[0][0].transcript;
@@ -311,7 +267,6 @@ function PostCreate() {
 
     recognition.onerror = (e) => {
       setIsListening(false);
-<<<<<<< HEAD
       if (e.error === 'no-speech') alert('No speech detected. Speak clearly right after clicking the mic!');
       else if (e.error === 'audio-capture') alert('No microphone found on this device!');
       else if (e.error === 'not-allowed') alert('Microphone permission blocked. Allow it in your browser address bar and try again.');
@@ -320,41 +275,16 @@ function PostCreate() {
     };
 
     recognition.onend = () => setIsListening(false);
-=======
-      if (e.error === 'no-speech') {
-        alert('No speech detected. Please speak clearly right after clicking the mic!');
-      } else if (e.error === 'audio-capture') {
-        alert('No microphone found on this device!');
-      } else if (e.error === 'not-allowed') {
-        alert('Microphone permission blocked. Click the 🔒 or 🎙️ icon in your browser address bar and allow microphone access, then try again!');
-      } else if (e.error === 'network') {
-        alert('Network error. Voice recognition needs an internet connection!');
-      } else {
-        alert('Could not hear clearly! Please try again.');
-      }
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
     try {
       recognition.start();
     } catch (err) {
       setIsListening(false);
-<<<<<<< HEAD
       alert('Voice recognition is already running. Wait a moment and try again.');
     }
   };
 
   // ---------------- SUBMIT ----------------
-=======
-      alert('Voice recognition already running. Please wait a moment and try again.');
-    }
-  };
-
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
   const handleSubmit = async () => {
     if (!area || !category || !content) {
       alert('Please fill area, category and content!');
@@ -364,30 +294,17 @@ function PostCreate() {
       const newPost = await createPost({ area, category, content });
 
       if (selectedImage && newPost.id) {
-<<<<<<< HEAD
         try {
           await uploadPostImage(newPost.id, selectedImage, imageSource || 'gallery');
         } catch (imgErr) {
           alert('Your update was posted, but the photo failed to upload: ' + imgErr.message);
         }
-=======
-        const formData = new FormData();
-        formData.append('file', selectedImage);
-        await fetch(`https://locallens-backend-6p3m.onrender.com/api/posts/${newPost.id}/image`, {
-          method: 'POST',
-          body: formData
-        });
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
       }
 
       setSubmitted(true);
       setTimeout(() => navigate('/feed'), 2000);
     } catch (error) {
-<<<<<<< HEAD
       alert('Could not post: ' + error.message + '\n(Make sure the backend is running on port 8080)');
-=======
-      alert('Error! Make sure backend is running on port 8080!');
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
     }
   };
 
@@ -410,7 +327,6 @@ function PostCreate() {
       <div className="fixed top-[-120px] left-[-120px] w-[400px] h-[400px] bg-cyan-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
       <div className="fixed bottom-[-120px] right-[-120px] w-[400px] h-[400px] bg-purple-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
 
-<<<<<<< HEAD
       {/* LIVE CAMERA WINDOW */}
       {showCamera && (
         <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col items-center justify-center p-4">
@@ -441,8 +357,6 @@ function PostCreate() {
         </div>
       )}
 
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
       {/* NAVBAR */}
       <nav className="sticky top-0 z-50 backdrop-blur-2xl bg-black/30 border-b border-white/10">
         <div className="w-full px-6 lg:px-16 py-4 flex justify-between items-center">
@@ -459,10 +373,6 @@ function PostCreate() {
         </div>
       </nav>
 
-<<<<<<< HEAD
-=======
-      {/* SINGLE FLOWING LAYOUT - no left/right box split */}
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
       <div className="w-full px-6 lg:px-16 py-10 max-w-3xl mx-auto">
 
         <div className="text-center mb-8">
@@ -485,13 +395,7 @@ function PostCreate() {
               className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-400 transition"
             />
             {loadingLocations && (
-<<<<<<< HEAD
               <div className="absolute right-4 top-4 text-cyan-400 text-sm animate-pulse">Searching...</div>
-=======
-              <div className="absolute right-4 top-4 text-cyan-400 text-sm animate-pulse">
-                Searching...
-              </div>
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
             )}
             {locationSuggestions.length > 0 && (
               <div className="absolute z-50 w-full mt-2 bg-[#0f172a] border border-white/10 rounded-2xl overflow-hidden shadow-2xl max-h-64 overflow-y-auto">
@@ -505,17 +409,8 @@ function PostCreate() {
                     }}
                     className="w-full text-left px-4 py-3 text-gray-300 hover:bg-white/10 transition border-b border-white/5 last:border-0"
                   >
-<<<<<<< HEAD
                     <p className="text-white text-sm font-semibold">📍 {place.display_name.split(',')[0]}</p>
                     <p className="text-gray-500 text-xs mt-1">{place.display_name.split(',').slice(1, 4).join(',')}</p>
-=======
-                    <p className="text-white text-sm font-semibold">
-                      📍 {place.display_name.split(',')[0]}
-                    </p>
-                    <p className="text-gray-500 text-xs mt-1">
-                      {place.display_name.split(',').slice(1, 4).join(',')}
-                    </p>
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
                   </button>
                 ))}
               </div>
@@ -560,11 +455,7 @@ function PostCreate() {
           </div>
         </div>
 
-<<<<<<< HEAD
         {/* SUGGESTIONS */}
-=======
-        {/* STEP 2.5 - SUGGESTIONS (inline, appears below category, not a separate box) */}
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
         {category && (
           <div className="mb-6 bg-cyan-500/5 border border-cyan-500/10 rounded-2xl p-4">
             <p className="text-cyan-400 text-xs font-semibold mb-3">⚡ Quick suggestions — tap to use</p>
@@ -609,14 +500,8 @@ function PostCreate() {
             <p className="text-red-400 text-xs mt-1 animate-pulse">🔴 Listening... speak now!</p>
           )}
 
-<<<<<<< HEAD
           {/* VOICE + PHOTO ROW */}
           <div className="flex flex-wrap items-center gap-3 mt-3">
-=======
-          {/* VOICE + PROOF UPLOAD - inline row, no boxes */}
-          <div className="flex flex-wrap items-center gap-3 mt-3">
-
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
             <button
               onClick={handleVoice}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold transition ${
@@ -645,7 +530,6 @@ function PostCreate() {
               <option className="bg-[#0f172a]" value="pa-IN">ਪੰਜਾਬੀ Punjabi</option>
             </select>
 
-<<<<<<< HEAD
             <button
               onClick={openCamera}
               className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold bg-green-500/10 border border-green-500/30 text-green-400 hover:bg-green-500/20 transition"
@@ -684,28 +568,10 @@ function PostCreate() {
           )}
         </div>
 
-=======
-            <label className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm cursor-pointer bg-white/5 border border-white/10 text-gray-400 hover:bg-white/10 transition">
-              📷 {selectedImage ? selectedImage.name.slice(0, 15) + '...' : 'Upload proof'}
-              <input type="file" accept="image/*" onChange={handleImageSelect} className="hidden" />
-            </label>
-          </div>
-
-          {imagePreview && (
-            <img src={imagePreview} alt="Preview" className="mt-3 rounded-2xl w-full max-h-48 object-cover border border-white/10" />
-          )}
-        </div>
-
-        {/* TIMESTAMP NOTE */}
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
         <p className="text-gray-500 text-xs mb-6 text-center">
           🕐 Posted automatically at {timePosted} on {datePosted}
         </p>
 
-<<<<<<< HEAD
-=======
-        {/* SUBMIT */}
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
         <button
           onClick={handleSubmit}
           className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 py-4 rounded-2xl font-black text-lg shadow-2xl shadow-cyan-500/30 hover:scale-105 transition"

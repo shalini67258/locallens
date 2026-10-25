@@ -1,34 +1,35 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getUser, isLoggedIn, logout } from '../services/authService';
+import { fetchMyProfile } from '../services/postService';
+import AreaSummary from '../components/AreaSummary';
 
 function Home() {
   const navigate = useNavigate();
 
   const [user, setUser] = useState(null);
-  const [stats, setStats] = useState({ totalPosts: 0, emergencies: 0, areasActive: 0 });
+  const [stats, setStats] = useState({ totalPosts: 0, emergencies: 0, areasActive: 0, verifiedPercent: 0 });
   const [notifCount, setNotifCount] = useState(0);
   const [showLanguages, setShowLanguages] = useState(false);
   const [selectedLang, setSelectedLang] = useState({ code: 'en', name: 'English', native: 'English' });
   const [langSearch, setLangSearch] = useState('');
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [aiSummary, setAiSummary] = useState('Loading summary...');
-  const [loadingSummary, setLoadingSummary] = useState(true);
   const [showTrustScore, setShowTrustScore] = useState(false);
   const [trustData, setTrustData] = useState(null);
   const [loadingTrust, setLoadingTrust] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
 
   useEffect(() => {
-    if (isLoggedIn()) setUser(getUser());
     fetchStats();
-    fetchAiSummary();
-    if (isLoggedIn() && getUser()?.city) fetchNotifications();
+    if (isLoggedIn()) {
+      setUser(getUser());
+      initCity();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchStats = async () => {
     try {
-      const res = await fetch('https://locallens-backend-6p3m.onrender.com/api/posts/stats');
+      const res = await fetch('http://localhost:8080/api/posts/stats');
       const data = await res.json();
       setStats(data);
     } catch (error) {
@@ -36,12 +37,28 @@ function Home() {
     }
   };
 
-  const fetchNotifications = async () => {
+  // the saved city lives in the database, so sync it, then count the city's emergencies
+  const initCity = async () => {
+    let city = (getUser()?.city || '').trim();
     try {
-      const city = getUser()?.city;
-      const res = await fetch(`https://locallens-backend-6p3m.onrender.com/api/posts/notifications?city=${encodeURIComponent(city)}`);
+      const me = await fetchMyProfile();
+      if (me && me.city && me.city.trim()) {
+        city = me.city.trim();
+        const updated = { ...getUser(), city };
+        localStorage.setItem('locallens_user', JSON.stringify(updated));
+        setUser(updated);
+      }
+    } catch (error) {
+      console.error('Could not sync city:', error);
+    }
+    if (city) fetchNotifications(city);
+  };
+
+  const fetchNotifications = async (city) => {
+    try {
+      const res = await fetch(`http://localhost:8080/api/posts/notifications?city=${encodeURIComponent(city)}`);
       const data = await res.json();
-      setNotifCount(data.count);
+      setNotifCount(data.count || 0);
     } catch (error) {
       console.error(error);
     }
@@ -56,7 +73,7 @@ function Home() {
     setShowTrustScore(true);
     try {
       const token = localStorage.getItem('locallens_token');
-      const res = await fetch('https://locallens-backend-6p3m.onrender.com/api/posts/trust-score', {
+      const res = await fetch('http://localhost:8080/api/posts/trust-score', {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await res.json();
@@ -65,23 +82,6 @@ function Home() {
       console.error('Error fetching trust score:', error);
     } finally {
       setLoadingTrust(false);
-    }
-  };
-
-  const fetchAiSummary = async () => {
-    try {
-      setLoadingSummary(true);
-<<<<<<< HEAD
-      const res = await fetch('http://localhost:8080/api/posts/summary');
-=======
-      const res = await fetch('https://locallens-backend-6p3m.onrender.com/api/posts/summary');
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
-      const data = await res.json();
-      setAiSummary(data.summary);
-    } catch (error) {
-      setAiSummary('Unable to load summary. Make sure backend is running!');
-    } finally {
-      setLoadingSummary(false);
     }
   };
 
@@ -130,35 +130,6 @@ function Home() {
       select.value = lang.code;
       select.dispatchEvent(new Event('change'));
     }
-  };
-
-  const handleListen = async () => {
-    window.speechSynthesis.cancel();
-    let textToSpeak = aiSummary;
-    if (selectedLang.code !== 'en') {
-      try {
-        const res = await fetch(
-          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(textToSpeak)}&langpair=en|${selectedLang.code}`
-        );
-        const data = await res.json();
-        textToSpeak = data.responseData.translatedText;
-      } catch {}
-    }
-    const utterance = new SpeechSynthesisUtterance(textToSpeak);
-    const voices = window.speechSynthesis.getVoices();
-    const matchingVoice = voices.find(v => v.lang.startsWith(selectedLang.code));
-    if (matchingVoice) utterance.voice = matchingVoice;
-    utterance.lang = selectedLang.code + '-IN';
-    utterance.rate = 0.9;
-    utterance.pitch = 1;
-    utterance.onend = () => setIsSpeaking(false);
-    window.speechSynthesis.speak(utterance);
-    setIsSpeaking(true);
-  };
-
-  const handleStop = () => {
-    window.speechSynthesis.cancel();
-    setIsSpeaking(false);
   };
 
   return (
@@ -311,6 +282,7 @@ function Home() {
                       <div className="px-4 py-3 border-b border-white/10">
                         <p className="text-white font-semibold text-sm">{user.name}</p>
                         <p className="text-gray-500 text-xs">{user.email}</p>
+                        {user.city && <p className="text-cyan-400 text-xs mt-1">📍 {user.city}</p>}
                       </div>
                       <button onClick={() => { setShowMenu(false); navigate('/profile'); }} className="w-full text-left px-4 py-3 text-sm text-gray-300 hover:bg-white/10 transition flex items-center gap-2">
                         👤 My Profile
@@ -384,18 +356,14 @@ function Home() {
               <p className="text-gray-400 text-sm mt-1">Areas Active</p>
             </div>
             <div className="bg-white/5 border border-white/10 rounded-3xl p-5 backdrop-blur-xl hover:bg-white/10 transition">
-<<<<<<< HEAD
               <h2 className="text-3xl font-black text-purple-400">{stats.verifiedPercent || 0}%</h2>
-=======
-              <h2 className="text-3xl font-black text-purple-400">{stats.totalPosts > 0 ? '98%' : '0%'}</h2>
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
               <p className="text-gray-400 text-sm mt-1">AI Verified</p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* FEATURES - Real-Time Alerts removed, Gov Dashboard + Trends added */}
+      {/* FEATURES */}
       <section className="w-full px-6 lg:px-16 py-20">
         <div className="text-center mb-12">
           <h2 className="text-4xl font-black mb-4">
@@ -405,13 +373,13 @@ function Home() {
         </div>
         <div className="grid md:grid-cols-3 gap-6 max-w-5xl mx-auto">
           {[
-            { emoji: '🤖', title: 'AI Summaries', desc: 'AI reads every update and writes you a daily summary of your area.', onClick: () => document.getElementById('ai-summary-section').scrollIntoView({ behavior: 'smooth' }) },
+            { emoji: '🤖', title: 'AI Summaries', desc: 'AI reads every update and writes a summary for your city, any place you search, or all of India.', onClick: () => document.getElementById('ai-summary-section')?.scrollIntoView({ behavior: 'smooth' }) },
             { emoji: '📍', title: 'Hyperlocal', desc: 'Filter by your exact street or neighborhood — anywhere in India.', onClick: () => navigate('/feed') },
             { emoji: '🛡️', title: 'Trust Score', desc: 'Every post is AI-checked and community-verified. Fake reports get flagged.', onClick: fetchTrustScore },
             { emoji: '🎙️', title: 'Voice Post', desc: 'Speak your update in any Indian language — we convert it to text instantly.', onClick: () => navigate('/post') },
             { emoji: '🚨', title: 'Emergency Mode', desc: 'Floods, fires, accidents — switch to red-alert mode for critical updates only.', onClick: () => navigate('/feed?emergency=true') },
             { emoji: '🏛️', title: 'Government Dashboard', desc: 'Live municipal-style analytics — complaint volume, hotspots, and trends.', onClick: () => navigate('/dashboard') },
-            { emoji: '📊', title: 'Area Trends', desc: 'Visual charts of what\'s happening most, and where, across your city.', onClick: () => navigate('/trends') },
+            { emoji: '📊', title: 'Area Trends', desc: "Visual charts of what's happening most, and where, across your city.", onClick: () => navigate('/trends') },
           ].map((feature, i) => (
             <div
               key={i}
@@ -426,50 +394,11 @@ function Home() {
         </div>
       </section>
 
-      {/* AI SUMMARY */}
-      <section id="ai-summary-section" className="w-full px-6 lg:px-16 pb-20">
-        <div className="bg-gradient-to-br from-purple-500/10 to-cyan-500/10 border border-white/10 rounded-[40px] p-8 md:p-12 backdrop-blur-xl shadow-2xl max-w-5xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-purple-500/20 px-4 py-2 rounded-full text-sm text-purple-300 mb-4">
-            🤖 AI GENERATED SUMMARY
-          </div>
-          <h2 className="text-3xl md:text-4xl font-black leading-tight mb-4">
-            Today's Area Summary
-          </h2>
-          <p className="text-gray-300 text-lg leading-relaxed mb-6">
-            {loadingSummary ? '🤖 AI is analyzing your community updates...' : aiSummary}
-          </p>
-
-          <div className="flex flex-wrap gap-3 pt-4 border-t border-white/10">
-            {!isSpeaking ? (
-              <button
-                onClick={handleListen}
-                className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-2.5 rounded-full font-semibold text-sm hover:scale-105 transition"
-              >
-                🔊 Listen to this summary
-              </button>
-            ) : (
-              <button
-                onClick={handleStop}
-                className="flex items-center gap-2 bg-gradient-to-r from-red-500 to-red-600 px-5 py-2.5 rounded-full font-semibold text-sm hover:scale-105 transition animate-pulse"
-              >
-                ⏹️ Stop speaking
-              </button>
-            )}
-            <button
-              onClick={fetchAiSummary}
-              className="flex items-center gap-2 bg-white/10 border border-white/10 px-5 py-2.5 rounded-full font-semibold text-sm hover:bg-white/20 transition"
-            >
-              🔄 Get latest summary
-            </button>
-            <button
-              onClick={() => setShowLanguages(true)}
-              className="flex items-center gap-2 bg-white/10 border border-white/10 px-5 py-2.5 rounded-full font-semibold text-sm hover:bg-white/20 transition"
-            >
-              🌐 Read in another language
-            </button>
-          </div>
-        </div>
-      </section>
+      {/* AREA SUMMARY: your city by default, search any place, or All India */}
+      <AreaSummary
+        selectedLang={selectedLang}
+        onTranslate={() => setShowLanguages(true)}
+      />
 
       {/* FOOTER */}
       <footer className="w-full px-6 lg:px-16 py-8 border-t border-white/10 text-center text-gray-500 text-sm">

@@ -1,4 +1,6 @@
+
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+
 import Home from './pages/Home';
 import Feed from './pages/Feed';
 import PostCreate from './pages/PostCreate';
@@ -7,10 +9,7 @@ import Profile from './pages/Profile';
 import EditPost from './pages/EditPost';
 import Trends from './pages/Trends';
 import Dashboard from './pages/Dashboard';
-<<<<<<< HEAD
 import ChatBot from './components/ChatBot';
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
 
 function App() {
   return (
@@ -25,12 +24,9 @@ function App() {
         <Route path="/trends" element={<Trends />} />
         <Route path="/dashboard" element={<Dashboard />} />
       </Routes>
-<<<<<<< HEAD
 
-      {/* floating assistant, available on every page */}
+      {/* Floating assistant, available on every page */}
       <ChatBot />
-=======
->>>>>>> 9fe02c858a4dba6a331f0cb1d1164f665d8806b0
     </BrowserRouter>
   );
 }
