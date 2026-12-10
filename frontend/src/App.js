@@ -1,6 +1,4 @@
-
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
-
 import Home from './pages/Home';
 import Feed from './pages/Feed';
 import PostCreate from './pages/PostCreate';
@@ -10,6 +8,7 @@ import EditPost from './pages/EditPost';
 import Trends from './pages/Trends';
 import Dashboard from './pages/Dashboard';
 import ChatBot from './components/ChatBot';
+import AppNav from './components/AppNav';
 
 function App() {
   return (
@@ -25,8 +24,11 @@ function App() {
         <Route path="/dashboard" element={<Dashboard />} />
       </Routes>
 
-      {/* Floating assistant, available on every page */}
+      {/* floating assistant, available on every page */}
       <ChatBot />
+
+      {/* phone tab bar: Home, Feed, Post, Me */}
+      <AppNav />
     </BrowserRouter>
   );
 }

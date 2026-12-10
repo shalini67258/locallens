@@ -1,14 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getUser, isLoggedIn, logout } from '../services/authService';
-import { getAllPosts, deletePost } from '../services/postService';
+import { getAllPosts, deletePost, saveMyCity } from '../services/postService';
+import AchievementsPanel from '../components/AchievementsPanel';
+import AlertSettings from '../components/AlertSettings';
+import ModerationPanel from '../components/ModerationPanel';
+import EvaluationPanel from '../components/EvaluationPanel';
 
 function Profile() {
   const navigate = useNavigate();
 
   const [user, setUser] = useState(null);
   const [myPosts, setMyPosts] = useState([]);
-  const [trustData, setTrustData] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const [editingCity, setEditingCity] = useState(false);
@@ -30,13 +33,6 @@ function Profile() {
       const currentUser = getUser();
       const allPosts = await getAllPosts();
       setMyPosts(allPosts.filter(p => p.postedBy === currentUser.email));
-
-      const token = localStorage.getItem('locallens_token');
-      const res = await fetch('http://localhost:8080/api/posts/trust-score', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      const data = await res.json();
-      setTrustData(data);
     } catch (error) {
       console.error(error);
     } finally {
@@ -54,8 +50,19 @@ function Profile() {
     }
   };
 
-  const saveCity = () => {
-    const updatedUser = { ...user, city: cityInput.trim() };
+  const saveCity = async () => {
+    const city = cityInput.trim();
+    if (!city) {
+      alert('Please enter a city');
+      return;
+    }
+    try {
+      await saveMyCity(city); // saved in the database, so it survives logout/login
+    } catch (error) {
+      alert(error.message);
+      return;
+    }
+    const updatedUser = { ...user, city };
     localStorage.setItem('locallens_user', JSON.stringify(updatedUser));
     setUser(updatedUser);
     setEditingCity(false);
@@ -163,16 +170,18 @@ function Profile() {
                 )}
               </div>
             </div>
-
-            {/* REPORTER TRUST SCORE */}
-            {trustData && !trustData.error && (
-              <div className="bg-white/5 rounded-2xl p-4 text-center">
-                <p className="text-3xl font-black text-cyan-400">{trustData.score}</p>
-                <p className="text-gray-400 text-xs">{trustData.badge}</p>
-              </div>
-            )}
           </div>
         </div>
+
+        {/* MY REWARDS: points, my reports, ledger, perks, badges */}
+        <AchievementsPanel />
+
+        {/* EMAIL ALERTS */}
+        <AlertSettings />
+
+        {/* ADMINS ONLY (nothing is shown to other members) */}
+        <ModerationPanel />
+        <EvaluationPanel />
 
         {/* MY POSTS */}
         <h3 className="text-xl font-black mb-4">📝 My Posts ({myPosts.length})</h3>

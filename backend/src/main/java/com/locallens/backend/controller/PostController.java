@@ -1,15 +1,14 @@
-
 package com.locallens.backend.controller;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,22 +20,22 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.locallens.backend.model.Post;
 import com.locallens.backend.model.PostVerification;
+import com.locallens.backend.repository.CommentRepository;
 import com.locallens.backend.repository.PostRepository;
 import com.locallens.backend.repository.PostVerificationRepository;
 import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.AiService;
+import com.locallens.backend.service.ModerationService;
 import com.locallens.backend.service.PostService;
+import com.locallens.backend.service.RewardService;
 
 @RestController
 @RequestMapping("/api/posts")
-@CrossOrigin(origins = {
-    "http://localhost:3000",
-    "https://locallens-nccs.onrender.com"
-})
+@CrossOrigin(origins = {"http://localhost:3000", "https://locallens-nccs.onrender.com"})
 public class PostController {
 
     @Autowired
@@ -49,481 +48,336 @@ public class PostController {
     private PostVerificationRepository verificationRepository;
 
     @Autowired
+    private CommentRepository commentRepository;
+
+    @Autowired
     private AiService aiService;
+
+    @Autowired
+    private RewardService rewardService;
+
+    @Autowired
+    private ModerationService moderationService;
 
     @Autowired
     private PostRepository postRepository;
 
     // ============================================================
-    // READ POSTS
+    // READ
     // ============================================================
 
-    // GET ALL POSTS
     @GetMapping
     public ResponseEntity<List<Post>> getAllPosts() {
         return ResponseEntity.ok(postService.getAllPosts());
     }
 
-    // GET MERGED POSTS
-    // Similar reports are grouped together
+    // Feed: similar reports of the same incident are grouped into one card
     @GetMapping("/merged")
     public ResponseEntity<List<Map<String, Object>>> getMergedPosts() {
-
-        List<Post> allPosts =
-                postRepository.findAllByOrderByCreatedAtDesc();
-
-        List<Map<String, Object>> merged =
-                postService.mergeSimilarPosts(allPosts);
-
-        return ResponseEntity.ok(merged);
+        List<Post> allPosts = postRepository.findAllByOrderByCreatedAtDesc();
+        List<Map<String, Object>> cards = postService.mergeSimilarPosts(allPosts);
+        cards = rewardService.withReporterInfo(cards);   // names and badges instead of emails
+        cards = moderationService.withFlagInfo(cards);   // flag counts and "under review"
+        return ResponseEntity.ok(cards);
     }
 
-    // GET POSTS BY AREA
     @GetMapping("/area/{area}")
-    public ResponseEntity<List<Post>> getPostsByArea(
-            @PathVariable String area) {
-
-        return ResponseEntity.ok(
-                postService.getPostsByArea(area)
-        );
+    public ResponseEntity<List<Post>> getPostsByArea(@PathVariable String area) {
+        return ResponseEntity.ok(postService.getPostsByArea(area));
     }
 
-    // GET POST STATISTICS
+    // Real stats, including the real "AI verified" percentage
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Long>> getStats() {
-
         long total = postService.getTotalPosts();
-
-        long verified =
-                postRepository.countByCredibility("Likely Real");
+        long verified = postRepository.countByCredibility("Likely Real");
 
         Map<String, Long> stats = new HashMap<>();
-
         stats.put("totalPosts", total);
         stats.put("emergencies", postService.getEmergencyCount());
         stats.put("areasActive", postService.getUniqueAreasCount());
-
-        stats.put(
-                "verifiedPercent",
-                total == 0
-                        ? 0L
-                        : Math.round(verified * 100.0 / total)
-        );
-
+        stats.put("verifiedPercent", total == 0 ? 0L : Math.round(verified * 100.0 / total));
         return ResponseEntity.ok(stats);
     }
 
-    // GET AI AREA SUMMARY
+    // old summary endpoint (the Home page now uses /api/summary)
     @GetMapping("/summary")
     public ResponseEntity<Map<String, String>> getAiSummary(
-            @RequestParam(required = false) String area) {
-
-        List<Post> posts;
-
-        if (area == null || area.equalsIgnoreCase("all")) {
-
-            posts = postRepository.findAllByOrderByCreatedAtDesc();
-
-        } else {
-
-            posts = postRepository.findByAreaIgnoreCase(area);
-        }
-
-        String summary =
-                aiService.generateAreaSummary(posts, area);
+        @RequestParam(required = false) String area
+    ) {
+        List<Post> posts = (area == null || area.equalsIgnoreCase("all"))
+            ? postRepository.findAllByOrderByCreatedAtDesc()
+            : postRepository.findByAreaIgnoreCase(area);
 
         Map<String, String> response = new HashMap<>();
-
-        response.put("summary", summary);
-        response.put(
-                "area",
-                area == null ? "All Areas" : area
-        );
-
+        response.put("summary", aiService.generateAreaSummary(posts, area));
+        response.put("area", area == null ? "All Areas" : area);
         return ResponseEntity.ok(response);
     }
 
-    // GET USER TRUST SCORE
+    // reporter reputation = reward points, level, reports, ledger and badges
     @GetMapping("/trust-score")
     public ResponseEntity<Map<String, Object>> getTrustScore(
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         Map<String, Object> response = new HashMap<>();
-
         String email = getEmailOrNull(authHeader);
-
         if (email == null) {
+            response.put("error", "Please login to see your trust score");
+            return ResponseEntity.ok(response);
+        }
+        return ResponseEntity.ok(rewardService.myStats(email));
+    }
 
-            response.put(
-                    "error",
-                    "Please login to see your trust score"
-            );
+    // ============================================================
+    // AREA ALERTS
+    // ============================================================
 
+    // Home bell: Emergency / Flood reports in this city in the last 24 hours
+    @GetMapping("/notifications")
+    public ResponseEntity<Map<String, Object>> getNotifications(@RequestParam String city) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("city", city);
+
+        if (city.trim().isEmpty()) {
+            response.put("count", 0);
             return ResponseEntity.ok(response);
         }
 
-        return ResponseEntity.ok(
-                postService.getTrustScore(email)
-        );
+        LocalDateTime since = LocalDateTime.now().minusHours(24);
+        long count = postRepository
+            .findByAreaContainingIgnoreCaseAndCreatedAtAfterOrderByCreatedAtDesc(city.trim(), since)
+            .stream()
+            .filter(p -> "Emergency".equals(p.getCategory()) || "Flood".equals(p.getCategory()))
+            .count();
+
+        response.put("count", count);
+        return ResponseEntity.ok(response);
     }
 
-    // GET NOTIFICATIONS
-    @GetMapping("/notifications")
-    public ResponseEntity<Map<String, Object>> getNotifications(
-            @RequestParam String city,
-            @RequestParam(required = false) String since) {
+    // Feed banner: new reports in the user's city since their last visit
+    @GetMapping("/alerts")
+    public ResponseEntity<Map<String, Object>> getAlerts(
+        @RequestParam String city,
+        @RequestParam(required = false) String since,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime from = now.minusHours(24); // first visit: look back 24 hours
+        if (since != null && !since.isBlank()) {
+            try {
+                from = LocalDateTime.parse(since);
+            } catch (Exception ignored) {
+            }
+        }
 
-        List<Post> areaPosts =
-                postService.getPostsByArea(city);
+        String email = getEmailOrNull(authHeader);
+        String cityKey = city.trim();
 
-        long emergencyCount = areaPosts.stream()
-                .filter(post ->
-                        "Emergency".equals(post.getCategory())
-                        || "Flood".equals(post.getCategory())
-                )
-                .count();
+        List<Post> fresh = new ArrayList<>();
+        if (!cityKey.isEmpty()) {
+            for (Post p : postRepository
+                    .findByAreaContainingIgnoreCaseAndCreatedAtAfterOrderByCreatedAtDesc(cityKey, from)) {
+                if (email == null || !email.equals(p.getPostedBy())) fresh.add(p);
+            }
+        }
+
+        long high = fresh.stream()
+            .filter(p -> "High".equals(p.getSeverity()) || "Emergency".equals(p.getCategory()))
+            .count();
+
+        List<Map<String, Object>> latest = new ArrayList<>();
+        for (Post p : fresh.stream().limit(3).toList()) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("id", p.getId());
+            item.put("emoji", p.getEmoji());
+            item.put("category", p.getCategory());
+            item.put("severity", p.getSeverity());
+            item.put("content", p.getContent());
+            item.put("shortArea", p.getArea().split(",")[0].trim());
+            item.put("createdAt", p.getCreatedAt());
+            latest.add(item);
+        }
 
         Map<String, Object> response = new HashMap<>();
-
-        response.put("count", emergencyCount);
-        response.put("city", city);
-
+        response.put("city", cityKey);
+        response.put("newCount", fresh.size());
+        response.put("highCount", high);
+        response.put("latest", latest);
+        response.put("serverTime", now.toString());
         return ResponseEntity.ok(response);
     }
 
     // ============================================================
-    // CREATE POST
+    // CREATE / EDIT / DELETE
     // ============================================================
 
+    // A member can report an incident only once; the clear message is returned as {"error": "..."}
     @PostMapping
-    public ResponseEntity<Post> createPost(
-            @RequestBody Post post,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+    public ResponseEntity<?> createPost(
+        @RequestBody Post post,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         String email = getEmailOrNull(authHeader);
+        post.setPostedBy(email != null ? email : "anonymous");
 
-        post.setPostedBy(
-                email != null ? email : "anonymous"
-        );
-
-        return ResponseEntity.ok(
-                postService.createPost(post)
-        );
+        try {
+            return ResponseEntity.ok(postService.createPost(post));
+        } catch (ResponseStatusException e) {
+            Map<String, String> error = new HashMap<>();
+            error.put("error", e.getReason() == null ? "Could not create the report" : e.getReason());
+            return ResponseEntity.status(e.getStatusCode()).body(error);
+        }
     }
-
-    // ============================================================
-    // EDIT POST
-    // ============================================================
 
     @PutMapping("/{id}")
     public ResponseEntity<?> editPost(
-            @PathVariable Long id,
-            @RequestBody Post updatedPost,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @PathVariable Long id,
+        @RequestBody Post updatedPost,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         Map<String, String> error = new HashMap<>();
+        String email = getEmailOrNull(authHeader);
+        if (email == null) {
+            error.put("error", "Login required");
+            return ResponseEntity.status(403).body(error);
+        }
+        try {
+            return ResponseEntity.ok(postService.editPost(id, updatedPost, email));
+        } catch (Exception e) {
+            error.put("error", "Could not edit: " + e.getMessage());
+            return ResponseEntity.status(403).body(error);
+        }
+    }
+
+    // DELETE: login required. Removes only YOUR OWN report(s) in this card, plus their comments and votes.
+    @DeleteMapping("/{id}")
+    @Transactional
+    public ResponseEntity<Map<String, String>> deletePost(
+        @PathVariable Long id,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        Map<String, String> response = new HashMap<>();
 
         String email = getEmailOrNull(authHeader);
-
         if (email == null) {
-
-            error.put("error", "Login required");
-
-            return ResponseEntity.status(403).body(error);
+            response.put("error", "Please login to delete a report");
+            return ResponseEntity.status(401).body(response);
         }
 
-        try {
-
-            Post edited =
-                    postService.editPost(id, updatedPost, email);
-
-            return ResponseEntity.ok(edited);
-
-        } catch (Exception e) {
-
-            error.put(
-                    "error",
-                    "Could not edit: " + e.getMessage()
-            );
-
-            return ResponseEntity.status(403).body(error);
+        Post post = postRepository.findById(id).orElse(null);
+        if (post == null) {
+            response.put("error", "Report not found");
+            return ResponseEntity.status(404).body(response);
         }
+
+        // a merged card can hold several people's reports; you may only remove your own
+        List<Post> mine = new ArrayList<>();
+        for (Post p : postService.findGroup(post)) {
+            if (email.equals(p.getPostedBy())) mine.add(p);
+        }
+        if (email.equals(post.getPostedBy()) && mine.stream().noneMatch(p -> p.getId().equals(post.getId()))) {
+            mine.add(post);
+        }
+        if (mine.isEmpty()) {
+            response.put("error", "Only the reporter can delete this report");
+            return ResponseEntity.status(403).body(response);
+        }
+
+        for (Post p : mine) {
+            commentRepository.deleteByPostId(p.getId());
+            verificationRepository.deleteByPostId(p.getId());
+            postRepository.delete(p);
+        }
+
+        response.put("message", "Deleted");
+        return ResponseEntity.ok(response);
     }
 
     // ============================================================
-    // DELETE POST
+    // VOTING: login required, one vote per user
     // ============================================================
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deletePost(
-            @PathVariable Long id) {
-
-        postService.deletePost(id);
-
-        return ResponseEntity.ok().build();
-    }
-
-    // ============================================================
-    // VOTING
-    // ============================================================
-
-    // UPVOTE POST
     @PutMapping("/{id}/upvote")
     public ResponseEntity<?> upvotePost(
-            @PathVariable Long id,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @PathVariable Long id,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         return castVote(id, authHeader, "upvote");
     }
 
-    // CONFIRM POST
     @PutMapping("/{id}/confirm")
     public ResponseEntity<?> confirmPost(
-            @PathVariable Long id,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @PathVariable Long id,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         return castVote(id, authHeader, "confirm");
     }
 
-    // DENY POST
     @PutMapping("/{id}/deny")
     public ResponseEntity<?> denyPost(
-            @PathVariable Long id,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @PathVariable Long id,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         return castVote(id, authHeader, "deny");
     }
 
-    // COMMON VOTING LOGIC
-    private ResponseEntity<?> castVote(
-            Long id,
-            String authHeader,
-            String action) {
-
+    private ResponseEntity<?> castVote(Long id, String authHeader, String action) {
         Map<String, String> error = new HashMap<>();
 
-        // Login required
         String email = getEmailOrNull(authHeader);
-
         if (email == null) {
-
             error.put("error", "Please login to vote");
-
             return ResponseEntity.status(401).body(error);
         }
 
-        // Find post
         Post post = postRepository.findById(id).orElse(null);
-
         if (post == null) {
-
             error.put("error", "Post not found");
-
             return ResponseEntity.status(404).body(error);
         }
 
-        // Reporters cannot verify their own incident
-        if (email.equals(post.getPostedBy())
-                || postService.getGroupReporters(post).contains(email)) {
-
-            error.put(
-                    "error",
-                    "You reported this - other people verify it"
-            );
-
-            return ResponseEntity.badRequest().body(error);
+        // Anyone who reported this incident (even in different words) can't verify it
+        if (email.equals(post.getPostedBy()) || postService.getGroupReporters(post).contains(email)) {
+            error.put("error", "You reported this - other people verify it");
+            return ResponseEntity.status(400).body(error);
         }
 
-        // UPVOTE
         if ("upvote".equals(action)) {
-
-            boolean alreadyUpvoted =
-                    verificationRepository
-                            .existsByPostIdAndUserEmailAndAction(
-                                    id, email, "upvote"
-                            );
-
-            if (alreadyUpvoted) {
-
-                error.put(
-                        "error",
-                        "You already upvoted this report"
-                );
-
-                return ResponseEntity.badRequest().body(error);
+            if (verificationRepository.existsByPostIdAndUserEmailAndAction(id, email, "upvote")) {
+                error.put("error", "You already upvoted this report");
+                return ResponseEntity.status(400).body(error);
             }
-
             post.setUpvotes(post.getUpvotes() + 1);
-
         } else {
-
-            // CONFIRM / DENY
-            boolean alreadyVoted =
-                    verificationRepository
-                            .existsByPostIdAndUserEmailAndActionIn(
-                                    id,
-                                    email,
-                                    List.of("confirm", "deny")
-                            );
-
-            if (alreadyVoted) {
-
-                error.put(
-                        "error",
-                        "You already voted on this report"
-                );
-
-                return ResponseEntity.badRequest().body(error);
+            // Confirm and Deny are ONE choice per user
+            if (verificationRepository.existsByPostIdAndUserEmailAndActionIn(id, email, List.of("confirm", "deny"))) {
+                error.put("error", "You already voted on this report");
+                return ResponseEntity.status(400).body(error);
             }
-
-            if ("confirm".equals(action)) {
-
-                post.setConfirmedCount(
-                        post.getConfirmedCount() + 1
-                );
-
-            } else if ("deny".equals(action)) {
-
-                post.setDeniedCount(
-                        post.getDeniedCount() + 1
-                );
-            }
+            if ("confirm".equals(action)) post.setConfirmedCount(post.getConfirmedCount() + 1);
+            else post.setDeniedCount(post.getDeniedCount() + 1);
         }
-
-        // Save updated post
         postRepository.save(post);
 
-        // Save voting record
-        PostVerification verification =
-                new PostVerification();
-
-        verification.setPostId(id);
-        verification.setUserEmail(email);
-        verification.setAction(action);
-
-        verificationRepository.save(verification);
+        PostVerification v = new PostVerification();
+        v.setPostId(id);
+        v.setUserEmail(email);
+        v.setAction(action);
+        verificationRepository.save(v);
 
         return ResponseEntity.ok(post);
-    }
-
-    // ============================================================
-    // UPLOAD IMAGE
-    // ============================================================
-
-    @PostMapping("/{id}/image")
-    public ResponseEntity<Map<String, String>> uploadImage(
-            @PathVariable Long id,
-            @RequestParam("file") MultipartFile file) {
-
-        Map<String, String> response = new HashMap<>();
-
-        try {
-
-            if (file == null || file.isEmpty()) {
-
-                response.put("error", "Please select an image");
-
-                return ResponseEntity.badRequest().body(response);
-            }
-
-            // Create upload directory
-            String uploadDir = "uploads/";
-
-            Files.createDirectories(
-                    Paths.get(uploadDir)
-            );
-
-            // Create unique filename
-            String originalFileName =
-                    file.getOriginalFilename() == null
-                            ? "image"
-                            : Paths.get(file.getOriginalFilename())
-                                    .getFileName()
-                                    .toString();
-
-            String fileName =
-                    id + "_"
-                    + System.currentTimeMillis()
-                    + "_"
-                    + originalFileName;
-
-            Path filePath =
-                    Paths.get(uploadDir, fileName);
-
-            // Save image
-            Files.write(
-                    filePath,
-                    file.getBytes()
-            );
-
-            // Find post
-            Post post = postRepository.findById(id)
-                    .orElseThrow(
-                            () -> new RuntimeException("Post not found")
-                    );
-
-            // Update image URL
-            post.setImageUrl("/uploads/" + fileName);
-
-            postRepository.save(post);
-
-            response.put(
-                    "imageUrl",
-                    "/uploads/" + fileName
-            );
-
-            return ResponseEntity.ok(response);
-
-        } catch (Exception e) {
-
-            response.put(
-                    "error",
-                    "Upload failed: " + e.getMessage()
-            );
-
-            return ResponseEntity.status(500).body(response);
-        }
     }
 
     // ============================================================
     // HELPER
     // ============================================================
 
-    // Extract logged-in email from JWT
     private String getEmailOrNull(String authHeader) {
-
-        if (authHeader == null
-                || !authHeader.startsWith("Bearer ")) {
-
-            return null;
-        }
-
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;
         try {
-
-            return jwtUtil.extractEmail(
-                    authHeader.substring(7)
-            );
-
+            return jwtUtil.extractEmail(authHeader.substring(7));
         } catch (Exception e) {
-
             return null;
         }
     }

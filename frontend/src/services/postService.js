@@ -69,7 +69,7 @@ export const deletePost = async (id) => {
     method: 'DELETE',
     headers: authHeader()
   });
-  if (!response.ok) throw new Error('Could not delete');
+  return handle(response, 'Could not delete');
 };
 
 export const editPost = async (id, post) => {
@@ -143,4 +143,15 @@ export const saveMyCity = async (city) => {
     body: JSON.stringify({ city })
   });
   return handle(response, 'Could not save city');
+};
+
+// ---------- BEFORE POSTING ----------
+
+// Does a report of this incident already exist? (so people confirm it instead of posting it again)
+export const findSimilarReports = async (area, category, content) => {
+  const params = new URLSearchParams({ area, category, content });
+  const response = await fetch(`${BASE_URL}/posts/similar?${params.toString()}`, {
+    headers: authHeader()
+  });
+  return handle(response, 'Could not check for similar reports');
 };

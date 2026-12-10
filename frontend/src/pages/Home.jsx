@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { getUser, isLoggedIn, logout } from '../services/authService';
 import { fetchMyProfile } from '../services/postService';
 import AreaSummary from '../components/AreaSummary';
+import HotRightNow from '../components/HotRightNow';
+import Leaderboard from '../components/Leaderboard';
 
 function Home() {
   const navigate = useNavigate();
@@ -64,6 +66,7 @@ function Home() {
     }
   };
 
+  // my points, level, trusted reports and correct votes
   const fetchTrustScore = async () => {
     if (!isLoggedIn()) {
       navigate('/login');
@@ -177,13 +180,13 @@ function Home() {
         </div>
       )}
 
-      {/* TRUST SCORE POPUP */}
+      {/* REWARDS POPUP */}
       {showTrustScore && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShowTrustScore(false)}></div>
           <div className="relative bg-[#0f172a] border border-white/10 rounded-[30px] p-8 w-full max-w-md mx-4 z-10 shadow-2xl text-center">
             {loadingTrust ? (
-              <p className="text-gray-400">Calculating your trust score...</p>
+              <p className="text-gray-400">Counting your points...</p>
             ) : trustData?.error ? (
               <div>
                 <div className="text-5xl mb-4">🔒</div>
@@ -194,35 +197,49 @@ function Home() {
               </div>
             ) : (
               <>
-                <h3 className="text-xl font-black mb-1">🛡️ Your Trust Score</h3>
-                <p className="text-gray-400 text-sm mb-6">Based on your real activity</p>
+                <h3 className="text-xl font-black mb-1">🏅 Your Rewards</h3>
+                <p className="text-gray-400 text-sm mb-6">Earned when neighbours trust your reports</p>
                 <div className="relative w-40 h-40 mx-auto mb-6">
                   <svg className="w-full h-full" viewBox="0 0 100 100">
                     <circle cx="50" cy="50" r="45" fill="none" stroke="#1e293b" strokeWidth="8" />
                     <circle
                       cx="50" cy="50" r="45" fill="none"
                       stroke="#06b6d4" strokeWidth="8"
-                      strokeDasharray={`${(trustData?.score || 0) * 2.83} 283`}
+                      strokeDasharray={`${(trustData?.progressPercent || 0) * 2.83} 283`}
                       strokeLinecap="round"
                       transform="rotate(-90 50 50)"
                     />
                   </svg>
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-4xl font-black text-cyan-400">{trustData?.score || 0}</span>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-4xl font-black text-cyan-400">{trustData?.points || 0}</span>
+                    <span className="text-gray-400 text-xs">points</span>
                   </div>
                 </div>
-                <p className="text-lg font-bold mb-4">{trustData?.badge}</p>
+                <p className="text-lg font-bold mb-1">{trustData?.badge}</p>
+                <p className="text-gray-400 text-xs mb-4">
+                  {trustData?.nextBadge
+                    ? `${trustData.pointsToNext} more points to reach ${trustData.nextBadge}`
+                    : 'Highest level reached!'}
+                </p>
                 <div className="grid grid-cols-2 gap-4 mb-4">
                   <div className="bg-white/5 rounded-2xl p-4">
-                    <p className="text-2xl font-black text-cyan-400">{trustData?.totalPosts || 0}</p>
-                    <p className="text-gray-400 text-sm">Posts Made</p>
+                    <p className="text-2xl font-black text-cyan-400">{trustData?.summary?.trustedReports || 0}</p>
+                    <p className="text-gray-400 text-sm">Trusted reports</p>
                   </div>
                   <div className="bg-white/5 rounded-2xl p-4">
-                    <p className="text-2xl font-black text-purple-400">{trustData?.totalUpvotes || 0}</p>
-                    <p className="text-gray-400 text-sm">Upvotes Received</p>
+                    <p className="text-2xl font-black text-purple-400">{trustData?.summary?.correctVotes || 0}</p>
+                    <p className="text-gray-400 text-sm">Correct votes</p>
                   </div>
                 </div>
-                <p className="text-gray-500 text-xs">Post more updates and get upvotes to increase your score!</p>
+                <p className="text-gray-500 text-xs">
+                  Posting alone earns nothing. Points come when 3 neighbours confirm your report. Repeating a report earns nothing.
+                </p>
+                <button
+                  onClick={() => { setShowTrustScore(false); navigate('/profile'); }}
+                  className="mt-4 text-cyan-400 text-sm font-semibold hover:text-cyan-300 transition"
+                >
+                  See my reports and rewards →
+                </button>
               </>
             )}
             <button onClick={() => setShowTrustScore(false)} className="w-full mt-4 py-3 rounded-2xl bg-white/5 text-gray-400 hover:bg-white/10 transition">
@@ -285,7 +302,7 @@ function Home() {
                         {user.city && <p className="text-cyan-400 text-xs mt-1">📍 {user.city}</p>}
                       </div>
                       <button onClick={() => { setShowMenu(false); navigate('/profile'); }} className="w-full text-left px-4 py-3 text-sm text-gray-300 hover:bg-white/10 transition flex items-center gap-2">
-                        👤 My Profile
+                        👤 My Profile and Rewards
                       </button>
                       <button onClick={handleLogout} className="w-full text-left px-4 py-3 text-sm text-red-400 hover:bg-white/10 transition flex items-center gap-2 border-t border-white/10">
                         🚪 Logout
@@ -375,7 +392,7 @@ function Home() {
           {[
             { emoji: '🤖', title: 'AI Summaries', desc: 'AI reads every update and writes a summary for your city, any place you search, or all of India.', onClick: () => document.getElementById('ai-summary-section')?.scrollIntoView({ behavior: 'smooth' }) },
             { emoji: '📍', title: 'Hyperlocal', desc: 'Filter by your exact street or neighborhood — anywhere in India.', onClick: () => navigate('/feed') },
-            { emoji: '🛡️', title: 'Trust Score', desc: 'Every post is AI-checked and community-verified. Fake reports get flagged.', onClick: fetchTrustScore },
+            { emoji: '🏅', title: 'Earn Rewards', desc: 'Points go to reports that neighbours confirm, and to careful verifying. No points for repeating a report.', onClick: fetchTrustScore },
             { emoji: '🎙️', title: 'Voice Post', desc: 'Speak your update in any Indian language — we convert it to text instantly.', onClick: () => navigate('/post') },
             { emoji: '🚨', title: 'Emergency Mode', desc: 'Floods, fires, accidents — switch to red-alert mode for critical updates only.', onClick: () => navigate('/feed?emergency=true') },
             { emoji: '🏛️', title: 'Government Dashboard', desc: 'Live municipal-style analytics — complaint volume, hotspots, and trends.', onClick: () => navigate('/dashboard') },
@@ -399,6 +416,12 @@ function Home() {
         selectedLang={selectedLang}
         onTranslate={() => setShowLanguages(true)}
       />
+
+      {/* REPORTS PEOPLE ARE RESPONDING TO RIGHT NOW */}
+      <HotRightNow />
+
+      {/* TOP REPORTERS */}
+      <Leaderboard />
 
       {/* FOOTER */}
       <footer className="w-full px-6 lg:px-16 py-8 border-t border-white/10 text-center text-gray-500 text-sm">

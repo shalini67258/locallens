@@ -1,12 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-
-
-import EvidenceImage from '../components/EvidenceImage';
-
 import {
-  SERVER_URL,
   getMergedPosts,
+  getAreaAlerts,
+  fetchMyProfile,
   upvotePost,
   confirmPost,
   denyPost,
@@ -15,10 +12,23 @@ import {
   addComment
 } from '../services/postService';
 import { getUser, isLoggedIn } from '../services/authService';
+import EvidenceImage from '../components/EvidenceImage';
+import ShareButton from '../components/ShareButton';
+import FlagButton from '../components/FlagButton';
 import jsPDF from 'jspdf';
+
+const when = (d) =>
+  new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 function Feed() {
   const navigate = useNavigate();
+
+  const currentUserEmail = getUser()?.email;
+
+  // "last visit" is remembered per user. useRef keeps the value fixed for this whole visit.
+  const lastSeenKey = `locallens_last_seen_${currentUserEmail}`;
+  const lastSeenRef = useRef(isLoggedIn() ? localStorage.getItem(lastSeenKey) : null);
+  const firstVisit = !lastSeenRef.current;
 
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -34,7 +44,12 @@ function Feed() {
   const [newComment, setNewComment] = useState('');
   const [myPostsOnly, setMyPostsOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(10);
-  const [viewPost, setViewPost] = useState(null); // post whose image is open full-size
+
+  // area features
+  const [userCity, setUserCity] = useState(() => (getUser()?.city || '').trim());
+  const [myCityOnly, setMyCityOnly] = useState(() => isLoggedIn() && !!(getUser()?.city || '').trim());
+  const [alerts, setAlerts] = useState(null);
+  const [alertsDismissed, setAlertsDismissed] = useState(false);
 
   const languages = [
     { code: 'en', name: 'English', native: 'English' },
@@ -63,10 +78,12 @@ function Feed() {
 
   useEffect(() => {
     fetchPosts();
+    initArea();
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('emergency') === 'true') {
       setEmergencyMode(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // First load - shows the spinner
@@ -89,6 +106,37 @@ function Feed() {
       setPosts(data);
     } catch (error) {
       console.error('Error refreshing posts:', error);
+    }
+  };
+
+  // Get the saved city from the database, then load "new reports since your last visit"
+  const initArea = async () => {
+    if (!isLoggedIn()) return;
+
+    const hadCityAtStart = !!(getUser()?.city || '').trim();
+    let city = (getUser()?.city || '').trim();
+
+    // The database is the source of truth (login does not return the city)
+    try {
+      const me = await fetchMyProfile();
+      if (me && me.city && me.city.trim()) {
+        city = me.city.trim();
+        localStorage.setItem('locallens_user', JSON.stringify({ ...getUser(), city }));
+      }
+    } catch (error) {
+      console.error('Could not sync city:', error);
+    }
+
+    if (!city) return;
+    setUserCity(city);
+    if (!hadCityAtStart) setMyCityOnly(true);
+
+    try {
+      const data = await getAreaAlerts(city, lastSeenRef.current);
+      setAlerts(data);
+      if (data.serverTime) localStorage.setItem(lastSeenKey, data.serverTime);
+    } catch (error) {
+      console.error('Could not load alerts:', error);
     }
   };
 
@@ -119,10 +167,12 @@ function Feed() {
     }
   };
 
+  // removes only YOUR report(s) in this card; the card stays if others reported the same incident
   const handleDelete = async (id) => {
+    if (!window.confirm('Delete your report?')) return;
     try {
       await deletePost(id);
-      setPosts(posts.filter(post => post.id !== id));
+      await refreshPosts();
     } catch (error) {
       alert(error.message);
     }
@@ -167,7 +217,7 @@ function Feed() {
     }
   };
 
-  // ---------- helpers for the verdict + image status ----------
+  // ---------- verdict style ----------
   const getVerdictStyle = (post) => {
     switch (post.verdict) {
       case 'Very Likely Happening': return { text: 'text-green-400', bar: 'bg-green-500', icon: '🟢' };
@@ -176,22 +226,6 @@ function Feed() {
       case 'Unconfirmed': return { text: 'text-yellow-400', bar: 'bg-yellow-500', icon: '🟡' };
       default: return { text: 'text-gray-400', bar: 'bg-gray-500', icon: '⚪' };
     }
-  };
-
-  const getImageStatus = (post) => {
-    if (post.imageSource === 'camera' && post.imageClarity === 'Clear') {
-      return { ok: true, text: '✅ Image verified — captured live by the reporter and clear' };
-    }
-    if (post.imageSource === 'camera' && post.imageClarity === 'Blurry') {
-      return { ok: false, text: '⚠️ Captured live, but the image is blurry — details are hard to see' };
-    }
-    if (post.imageSource === 'camera') {
-      return { ok: false, text: '⚠️ Captured live, but image quality could not be checked' };
-    }
-    return {
-      ok: false,
-      text: '⚠️ Not captured live — this may be a downloaded, edited or AI-generated image. Treat with caution.'
-    };
   };
 
   const colorMap = {
@@ -208,7 +242,14 @@ function Feed() {
     blue: "bg-blue-500/20 text-blue-400"
   };
 
-  const filteredPosts = posts.filter(post => {
+  // ---------- area filtering ----------
+  // "hyd" or "Hyderabad" both match "Kukatpally, Hyderabad, Telangana, India"
+  const cityKey = userCity.toLowerCase();
+  const inUserCity = (post) => cityKey !== '' && post.area.toLowerCase().includes(cityKey);
+  const cityFilterActive = myCityOnly && cityKey !== '';
+
+  const matchedPosts = posts.filter(post => {
+    const cityMatch = !cityFilterActive || inUserCity(post);
     const areaMatch = selectedArea === "All" || post.area === selectedArea;
     const searchMatch = search === "" ||
       post.area.toLowerCase().includes(search.toLowerCase()) ||
@@ -217,9 +258,23 @@ function Feed() {
     const categoryMatch = selectedCategory === "All" ||
       post.category === selectedCategory.replace(/[^a-zA-Z\s]/g, '').trim();
     const emergencyMatch = !emergencyMode || post.category === "Emergency";
-    const myPostsMatch = !myPostsOnly || post.reportedBy?.includes(getUser()?.email);
-    return areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
+    const myPostsMatch = !myPostsOnly || post.reportedBy?.includes(currentUserEmail);
+    return cityMatch && areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
   });
+
+  // reports from the user's own city come first (stable sort keeps newest-first inside each group)
+  const filteredPosts = [...matchedPosts].sort(
+    (a, b) => Number(inUserCity(b)) - Number(inUserCity(a))
+  );
+
+  const uniqueAreas = [
+    "All",
+    ...new Set(
+      posts
+        .filter(post => !cityFilterActive || inUserCity(post))
+        .map(post => post.area)
+    )
+  ];
 
   const exportPDF = () => {
     const doc = new jsPDF();
@@ -239,8 +294,9 @@ function Feed() {
       const lines = doc.splitTextToSize(post.content, 180);
       doc.text(lines, 14, y);
       y += lines.length * 5 + 4;
+      const date = post.createdAt ? new Date(post.createdAt).toLocaleDateString('en-IN') : '-';
       doc.text(
-        `Verdict: ${post.verdict || 'N/A'} (${post.trustScore ?? '-'}%) | Credibility: ${post.credibility || 'Unverified'} | Reports: ${post.reportCount || 1}`,
+        `Posted: ${date} | Verdict: ${post.verdict || 'N/A'} (${post.trustScore ?? '-'}%) | Reports: ${post.reportCount || 1}`,
         14, y
       );
       y += 10;
@@ -249,44 +305,11 @@ function Feed() {
     doc.save('locallens-area-report.pdf');
   };
 
-  const uniqueAreas = ["All", ...new Set(posts.map(post => post.area))];
-  const currentUserEmail = getUser()?.email;
-
   return (
     <div className="min-h-screen bg-[#030712] text-white">
 
       <div className="fixed top-[-120px] left-[-120px] w-[400px] h-[400px] bg-cyan-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
       <div className="fixed bottom-[-120px] right-[-120px] w-[400px] h-[400px] bg-purple-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
-
-      {/* FULL-SIZE IMAGE VIEWER */}
-      {viewPost && (
-        <div
-          className="fixed inset-0 z-[110] bg-black/90 flex flex-col items-center justify-center p-4"
-          onClick={() => setViewPost(null)}
-        >
-          <img
-            src={`${SERVER_URL}${viewPost.imageUrl}`}
-            alt="Evidence"
-            className="max-h-[75vh] max-w-full object-contain rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-          <p
-            className={`mt-4 text-sm text-center max-w-xl ${getImageStatus(viewPost).ok ? 'text-green-400' : 'text-yellow-400'}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {getImageStatus(viewPost).text}
-          </p>
-          <p className="text-gray-500 text-xs mt-1">
-            Clarity: {viewPost.imageClarity || 'Unchecked'} · Sharpness score: {viewPost.imageSharpness ?? '-'}
-          </p>
-          <button
-            onClick={() => setViewPost(null)}
-            className="mt-4 bg-white/10 px-6 py-2 rounded-full text-sm hover:bg-white/20 transition"
-          >
-            Close
-          </button>
-        </div>
-      )}
 
       {/* LANGUAGE POPUP */}
       {showLanguages && (
@@ -351,6 +374,22 @@ function Feed() {
             >
               🌐 {selectedLang.native}
             </button>
+
+            {/* city switch: only for logged-in users who have a city */}
+            {userCity && (
+              <button
+                onClick={() => { setMyCityOnly(!myCityOnly); setSelectedArea('All'); }}
+                title="Click to switch between your city and all areas"
+                className={`px-4 py-2 rounded-full font-bold text-sm transition ${
+                  myCityOnly
+                    ? 'bg-cyan-500 text-white'
+                    : 'bg-white/10 text-gray-300 hover:bg-white/20'
+                }`}
+              >
+                {myCityOnly ? `📍 ${userCity} only` : '🌍 All areas'}
+              </button>
+            )}
+
             <button
               onClick={() => setEmergencyMode(!emergencyMode)}
               className={`px-4 py-2 rounded-full font-bold text-sm transition ${
@@ -384,6 +423,63 @@ function Feed() {
       </nav>
 
       <div className="w-full px-6 lg:px-16 py-6">
+
+        {/* NEW REPORTS IN YOUR CITY (real count since your last visit) */}
+        {alerts && !alertsDismissed && (
+          <div className={`rounded-2xl p-4 mb-4 border ${
+            alerts.newCount > 0 ? 'bg-cyan-500/10 border-cyan-500/30' : 'bg-white/5 border-white/10'
+          }`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex-1">
+                <h3 className="font-bold text-sm">
+                  {alerts.newCount > 0
+                    ? `🔔 ${alerts.newCount} new report${alerts.newCount > 1 ? 's' : ''} in ${alerts.city} ${firstVisit ? 'in the last 24 hours' : 'since your last visit'}`
+                    : `✅ No new reports in ${alerts.city} ${firstVisit ? 'in the last 24 hours' : 'since your last visit'}`}
+                </h3>
+
+                {alerts.highCount > 0 && (
+                  <p className="text-red-400 text-xs mt-1 font-semibold">
+                    🔴 {alerts.highCount} high priority
+                  </p>
+                )}
+
+                {alerts.latest?.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {alerts.latest.map(a => (
+                      <li key={a.id} className="text-gray-300 text-xs">
+                        {a.emoji} <span className="font-semibold">{a.category}</span> · {a.shortArea}
+                        {a.severity === 'High' && <span className="text-red-400"> · High priority</span>}
+                        <span className="text-gray-400"> — {a.content}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <button
+                onClick={() => setAlertsDismissed(true)}
+                className="text-gray-400 hover:text-white text-sm"
+                title="Dismiss"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* logged in but no city saved yet */}
+        {isLoggedIn() && !userCity && (
+          <div className="rounded-2xl p-4 mb-4 border border-yellow-500/30 bg-yellow-500/10 flex items-center justify-between gap-3">
+            <p className="text-yellow-300 text-sm">
+              📍 Set your city in your profile to get alerts and updates for your area.
+            </p>
+            <button
+              onClick={() => navigate('/profile')}
+              className="bg-yellow-500/20 text-yellow-300 px-4 py-2 rounded-full text-xs font-bold hover:bg-yellow-500/30 transition whitespace-nowrap"
+            >
+              Set city
+            </button>
+          </div>
+        )}
 
         {/* SEARCH + EXPORT PDF */}
         <div className="flex gap-2 mb-4">
@@ -459,7 +555,7 @@ function Feed() {
         <p className="text-gray-400 text-sm mb-6">
           {loading ? "Loading..." :
             filteredPosts.length === 0 ? "No updates found"
-            : `Showing ${Math.min(visibleCount, filteredPosts.length)} of ${filteredPosts.length} update${filteredPosts.length > 1 ? 's' : ''}`
+            : `Showing ${Math.min(visibleCount, filteredPosts.length)} of ${filteredPosts.length} update${filteredPosts.length > 1 ? 's' : ''}${cityFilterActive ? ` in ${userCity}` : ''}`
           }
         </p>
 
@@ -490,13 +586,25 @@ function Feed() {
         {!loading && posts.length > 0 && filteredPosts.length === 0 && (
           <div className="text-center py-20">
             <div className="text-6xl mb-4">🔍</div>
-            <h3 className="text-xl font-bold text-gray-400">No updates found</h3>
-            <button
-              onClick={() => { setSearch(""); setSelectedArea("All"); }}
-              className="mt-4 bg-white/10 px-6 py-2 rounded-full text-sm hover:bg-white/20 transition"
-            >
-              Clear Filters
-            </button>
+            <h3 className="text-xl font-bold text-gray-400">
+              {cityFilterActive ? `No updates in ${userCity} yet` : 'No updates found'}
+            </h3>
+            <div className="flex gap-3 justify-center flex-wrap mt-4">
+              {cityFilterActive && (
+                <button
+                  onClick={() => setMyCityOnly(false)}
+                  className="bg-cyan-500/20 text-cyan-300 px-6 py-2 rounded-full text-sm hover:bg-cyan-500/30 transition"
+                >
+                  🌍 Show all areas
+                </button>
+              )}
+              <button
+                onClick={() => { setSearch(""); setSelectedArea("All"); setSelectedCategory("All"); }}
+                className="bg-white/10 px-6 py-2 rounded-full text-sm hover:bg-white/20 transition"
+              >
+                Clear Filters
+              </button>
+            </div>
           </div>
         )}
 
@@ -504,7 +612,6 @@ function Feed() {
         {!loading && filteredPosts.slice(0, visibleCount).map(post => {
           const isReporter = isLoggedIn() && post.reportedBy?.includes(currentUserEmail);
           const verdictStyle = getVerdictStyle(post);
-
           const alreadyCommented = commentsData[post.id]?.comments?.some(c => c.commentedBy === currentUserEmail);
 
           return (
@@ -513,7 +620,7 @@ function Feed() {
               className={`bg-gradient-to-r ${colorMap[post.color] || colorMap.blue} border rounded-3xl p-5 mb-4 hover:scale-[1.01] transition`}
             >
               {/* BADGES ROW */}
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <div className="flex gap-2 flex-wrap">
 
                   <span className={`${badgeColorMap[post.color] || badgeColorMap.blue} px-3 py-1 rounded-full text-xs font-semibold`}>
@@ -545,20 +652,31 @@ function Feed() {
                        : '🟡 Medium Priority'}
                     </span>
                   )}
+
+                  {inUserCity(post) && (
+                    <span className="px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/20 text-cyan-300">
+                      📍 Your city
+                    </span>
+                  )}
                 </div>
 
-                <span className="text-gray-400 text-sm">
-                  {post.createdAt
-                    ? new Date(post.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
-                    : ''}
+                {/* date AND time */}
+                <span className="text-gray-400 text-xs text-right whitespace-nowrap">
+                  {post.createdAt ? when(post.createdAt) : ''}
                 </span>
               </div>
 
               <p className="text-white font-semibold text-lg mt-4">{post.content}</p>
 
-             
-<EvidenceImage post={post} />
+              {/* PHOTO EVIDENCE + image check result */}
+              <EvidenceImage post={post} />
 
+              {/* flagged by several members */}
+              {post.underReview && (
+                <p className="mt-2 text-xs text-orange-300 bg-orange-500/10 border border-orange-500/20 rounded-xl px-3 py-2">
+                  ⚠️ Several members flagged this report. It is under review, so treat it with caution.
+                </p>
+              )}
 
               {/* EVIDENCE PANEL: every number below is a real count */}
               {post.verdict && (
@@ -589,18 +707,50 @@ function Feed() {
                   <span className="text-cyan-300 text-sm">📍 {post.area}</span>
                   {post.reportedBy && (
                     <div className="text-gray-500 text-xs mt-1">
-                      <p>👥 Reported by: {post.reportedBy.join(', ')}</p>
+                      <p>
+                        👥 Reported by:{' '}
+                        {(post.reporterInfo || []).map((r, i) => (
+                          <span key={i}>
+                            {i > 0 && ', '}
+                            <span className="text-gray-300">{r.name}</span>
+                            {r.badge && <span title={r.badge}> {r.badge.split(' ')[0]}</span>}
+                            {r.badges && r.badges.length > 0 && <span> {r.badges.join('')}</span>}
+                          </span>
+                        ))}
+                      </p>
+
+                      {post.persistence === 'Ongoing' && (
+                        <p className="text-purple-300 font-semibold mt-1">
+                          ⏳ Ongoing issue: this kind of problem usually lasts several days
+                        </p>
+                      )}
+
+                      {post.reportCount > 1 && post.lastReportedAt && (
+                        <p className="text-gray-400 mt-1">
+                          🕒 First reported {when(post.createdAt)} · latest report {when(post.lastReportedAt)}
+                        </p>
+                      )}
+
                       {post.reportCount > 1 && (
                         <p className="text-orange-400 font-semibold mt-1">
-                          🔁 {post.reportCount} separate reports merged into this card
+                          🔁 {post.reportCount} separate reports merged into this card. Only the first report earns rewards.
                         </p>
+                      )}
+
+                      {post.variants?.length > 0 && (
+                        <ul className="text-gray-400 mt-1 space-y-0.5">
+                          <li className="text-gray-500">Same incident, reported in different words:</li>
+                          {post.variants.map((v, i) => (
+                            <li key={i}>• "{v}"</li>
+                          ))}
+                        </ul>
                       )}
                     </div>
                   )}
                 </div>
 
-                <div className="ml-auto flex items-center gap-2">
-                  {(isReporter || post.reportedBy?.includes('anonymous')) && (
+                <div className="ml-auto flex items-center gap-2 flex-wrap justify-end">
+                  {isReporter && (
                     <button
                       onClick={() => handleDelete(post.id)}
                       className="bg-red-500/20 text-red-400 px-3 py-2 rounded-full hover:bg-red-500/30 transition text-xs"
@@ -617,6 +767,9 @@ function Feed() {
                   >
                     👍 {post.upvotes}
                   </button>
+
+                  <ShareButton post={post} />
+                  <FlagButton post={post} />
                 </div>
               </div>
 

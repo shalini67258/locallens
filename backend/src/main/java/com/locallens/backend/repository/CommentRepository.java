@@ -1,4 +1,3 @@
-
 package com.locallens.backend.repository;
 
 import java.util.List;
@@ -17,4 +16,6 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     boolean existsByPostIdAndCommentedBy(Long postId, String commentedBy);
 
+    // used when a report is deleted, so no orphan comments stay behind
+    void deleteByPostId(Long postId);
 }

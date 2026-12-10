@@ -42,6 +42,11 @@ public class Post {
     @Column(name = "severity")
     private String severity = "Unrated";
 
+    // AI's estimate of how long this kind of problem lasts:
+    // "Momentary", "Short" or "Ongoing" (null = unknown, the category default is used)
+    @Column(name = "persistence")
+    private String persistence;
+
     @Column(name = "confirmed_count")
     private int confirmedCount = 0;
 

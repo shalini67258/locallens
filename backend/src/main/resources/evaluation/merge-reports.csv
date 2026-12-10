@@ -1,0 +1,57 @@
+id,area,category,persistence,createdAt,incident,text
+1,Kukatpally,Power Cut,Short,2026-09-05T08:10,P1,Power cut since morning
+2,Kukatpally,Power Cut,Short,2026-09-05T08:40,P1,No current since morning
+3,Kukatpally,Power Cut,Short,2026-09-05T09:05,P1,Electricity is off since morning
+4,Kukatpally,Power Cut,Short,2026-09-05T09:30,P1,Power outage in our colony since 8 AM
+5,Kukatpally,Power Cut,Short,2026-09-05T10:15,P1,Current gone for two hours now
+6,Kukatpally,Power Cut,Short,2026-09-05T11:00,P2,Scheduled power shutdown tomorrow for line work
+7,Kukatpally,Power Cut,Short,2026-09-05T11:20,P2,Power cut from 10AM to 2PM tomorrow for maintenance
+8,Kukatpally,Power Cut,Short,2026-10-05T08:20,P3,Power cut since morning
+9,Kukatpally,Power Cut,Short,2026-10-05T08:50,P3,No current since morning
+10,Madhapur,Power Cut,Short,2026-09-05T08:30,P4,Power cut since morning
+11,Madhapur,Water,Short,2026-09-06T06:30,W1,No water supply since morning
+12,Madhapur,Water,Short,2026-09-06T07:00,W1,Water not coming in taps since morning
+13,Madhapur,Water,Short,2026-09-06T07:40,W1,Water supply stopped since 6 AM
+14,Madhapur,Water,Short,2026-09-06T09:00,W2,Dirty water coming from taps
+15,Madhapur,Water,Short,2026-09-06T09:30,W3,Water tanker has not arrived as scheduled
+16,Kondapur,Road Issue,Ongoing,2026-09-01T10:00,R1,Big pothole on main road vehicles getting damaged
+17,Kondapur,Road Issue,Ongoing,2026-09-02T18:00,R1,Huge pothole near the main road please fix
+18,Kondapur,Road Issue,Ongoing,2026-09-04T09:00,R1,Pothole on main road is dangerous for bikes
+19,Kondapur,Road Issue,Ongoing,2026-09-05T20:00,R1,Deep pothole on the main road again today
+20,Kondapur,Road Issue,Ongoing,2026-09-03T08:00,R2,Street lights not working since 1 week
+21,Kondapur,Road Issue,Ongoing,2026-09-05T19:00,R2,Street light is not working on this road
+22,Kondapur,Road Issue,Ongoing,2026-09-05T10:00,R3,Road digging started no diversion provided
+23,Kondapur,Road Issue,Ongoing,2026-09-20T10:00,R4,Big pothole on main road vehicles getting damaged
+24,Madhapur,Traffic,Momentary,2026-09-07T08:30,T1,Heavy traffic jam near metro station avoid if possible
+25,Madhapur,Traffic,Momentary,2026-09-07T08:50,T1,Huge jam at metro station road blocked
+26,Madhapur,Traffic,Momentary,2026-09-07T09:10,T1,Traffic congestion at metro station since morning
+27,Madhapur,Traffic,Momentary,2026-09-07T09:00,T2,Signal not working at main crossing
+28,Madhapur,Traffic,Momentary,2026-09-08T08:40,T3,Heavy traffic jam near metro station
+29,Kukatpally,Emergency,Momentary,2026-09-09T17:05,E1,Building fire reported residents please evacuate
+30,Kukatpally,Emergency,Momentary,2026-09-09T17:15,E1,Fire in the building near signal
+31,Kukatpally,Emergency,Momentary,2026-09-09T17:25,E1,Smoke and flames coming from a flat please call fire brigade
+32,Kukatpally,Emergency,Momentary,2026-09-09T17:30,E2,Road accident near main junction traffic blocked
+33,Kukatpally,Emergency,Momentary,2026-09-09T17:40,E2,Accident at the junction two vehicles collided
+34,Kukatpally,Emergency,Momentary,2026-09-09T17:50,E2,Car crash at the main junction
+35,Kukatpally,Emergency,Momentary,2026-09-09T18:00,E3,Gas leak smell detected near colony gate
+36,Kukatpally,Emergency,Momentary,2026-09-09T18:10,E3,Strong smell of gas near colony gate please check
+37,Kondapur,Flood,Short,2026-09-10T19:00,F1,Heavy waterlogging in colony after rain
+38,Kondapur,Flood,Short,2026-09-10T19:20,F1,Water logged on the road after heavy rain
+39,Kondapur,Flood,Short,2026-09-10T19:45,F1,Roads flooded and traffic stuck due to heavy rain
+40,Kondapur,Flood,Short,2026-09-10T20:00,F2,Drain overflowing onto road dangerous for vehicles
+41,Kondapur,Flood,Short,2026-09-10T20:20,F2,Drainage blocked and overflowing near the lane
+42,Kukatpally,General,Ongoing,2026-09-10T09:00,G1,Garbage not collected since 3 days smell unbearable
+43,Kukatpally,General,Ongoing,2026-09-12T09:00,G1,Garbage still not collected stinking badly
+44,Kukatpally,General,Ongoing,2026-09-14T08:00,G1,Waste not collected for days now
+45,Kukatpally,General,Short,2026-09-11T10:00,G2,Stray dogs causing trouble near park
+46,Kukatpally,Health,Ongoing,2026-09-10T11:00,H1,Dengue cases rising please clear stagnant water
+47,Kukatpally,Health,Ongoing,2026-09-13T11:00,H1,Mosquito problem and dengue cases in our lane
+48,Kukatpally,Health,Ongoing,2026-09-11T12:00,H2,Mosquito fogging needed urgently in this area
+49,Kukatpally,Emergency,Momentary,2026-09-05T08:20,P1,Major power cut no electricity since morning
+50,Kondapur,Water,Short,2026-09-06T06:40,W5,No water supply since morning
+51,Kondapur,Water,Short,2026-09-06T06:55,W5,No water supply since morning
+52,Madhapur,Water,Short,2026-09-06T08:00,W4,Water leakage on main road wastage happening
+53,Kukatpally,Power Cut,Short,2026-09-05T12:00,P5,Transformer issue causing voltage fluctuation
+54,Kukatpally,Theft,Short,2026-09-11T18:00,X1,Chain snatching reported near this area stay alert
+55,Kukatpally,Theft,Short,2026-09-11T18:30,X1,Chain snatched near the bus stop this evening
+56,Kukatpally,Theft,Short,2026-09-11T20:00,X2,House break-in attempt last night be cautious

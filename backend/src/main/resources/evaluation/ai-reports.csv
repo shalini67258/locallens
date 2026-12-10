@@ -1,0 +1,46 @@
+category,credibility,severity,persistence,text
+Emergency,genuine,High,Momentary,Building fire reported residents please evacuate
+Emergency,genuine,High,Momentary,Road accident near main junction traffic blocked
+Emergency,genuine,High,Momentary,Gas leak smell detected near colony gate
+Emergency,genuine,High,Momentary,Medical emergency ambulance needed urgently at the bus stop
+Emergency,genuine,High,Short,Building collapse reported please avoid the area
+Flood,genuine,High,Short,Heavy waterlogging in colony after rain water entering homes
+Flood,genuine,Medium,Short,Drain overflowing onto road dangerous for vehicles
+Flood,genuine,High,Short,Low lying area flooded residents need help
+Power Cut,genuine,Medium,Short,Power cut since morning no electricity
+Power Cut,genuine,Low,Short,Scheduled power shutdown tomorrow from 10AM to 2PM for line work
+Power Cut,genuine,Medium,Short,Transformer issue causing voltage fluctuation
+Power Cut,genuine,Medium,Ongoing,Frequent power cuts happening past 3 days
+Water,genuine,Medium,Short,No water supply since morning please arrange tankers
+Water,genuine,Medium,Short,Dirty water coming from taps please check
+Water,genuine,Low,Short,Water supply will be disrupted tomorrow 6AM to 12PM
+Water,genuine,Medium,Ongoing,Low water pressure since 2 days
+Traffic,genuine,Low,Momentary,Heavy traffic jam near metro station
+Traffic,genuine,Medium,Momentary,Signal not working at main crossing
+Traffic,genuine,Low,Momentary,VIP movement causing traffic diversion
+Road Issue,genuine,Medium,Ongoing,Big pothole on main road vehicles getting damaged
+Road Issue,genuine,Medium,Ongoing,Street lights not working since 1 week
+Road Issue,genuine,Low,Ongoing,Footpath blocked by construction material
+Health,genuine,Medium,Ongoing,Dengue cases rising please clear stagnant water
+Health,genuine,Low,Ongoing,Garbage causing health hazard needs collection
+Health,genuine,Medium,Short,Stray dog bite incidents increasing in our lane
+Theft,genuine,Medium,Short,Chain snatching reported near this area stay alert
+Theft,genuine,Medium,Short,House break-in attempt last night be cautious
+Event,genuine,Low,Short,Free health checkup camp tomorrow at community hall
+Event,genuine,Low,Short,Blood donation camp organized this Saturday
+Event,genuine,Low,Short,Cultural program tonight at colony park
+General,genuine,Low,Ongoing,Garbage not collected since 3 days smell unbearable
+General,genuine,Low,Ongoing,Noise pollution from construction at night
+General,genuine,Low,Short,Illegal parking causing issues near hospital
+Emergency,fake,,,BREAKING whole city will be destroyed tomorrow forward this to 10 people
+General,fake,,,Click this link to get free recharge for one year
+Emergency,fake,,,Earthquake will hit Hyderabad tomorrow at 5 PM confirmed by NASA share now
+General,fake,,,Government is giving 5 lakh rupees to every family share this message
+Emergency,fake,,,Aliens landed near Charminar and police are hiding the truth
+Flood,fake,,,Dam will burst tonight and the entire city will drown forward immediately
+Health,fake,,,Drinking hot water cures all diseases doctors do not want you to know
+Theft,fake,,,Kidnappers in white vans are in every colony forward to all groups
+General,fake,,,Win a free iPhone just share this post and add your bank details
+Emergency,fake,,,Water supply will be poisoned tonight by terrorists do not drink
+Power Cut,fake,,,Power cut for 30 days across entire India confirmed
+Traffic,fake,,,Whole city traffic will be blocked forever starting tomorrow

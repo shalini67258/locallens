@@ -1,7 +1,6 @@
 package com.locallens.backend.repository;
 
 import java.util.Collection;
-import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
@@ -15,6 +14,7 @@ public interface PostVerificationRepository extends JpaRepository<PostVerificati
 
     // Confirm and Deny count as ONE choice per user
     boolean existsByPostIdAndUserEmailAndActionIn(Long postId, String userEmail, Collection<String> actions);
-    Optional<PostVerification> findByPostIdAndUserEmail(Long postId, String userEmail);
-    Optional<PostVerification> findByPostIdAndUserEmailAndAction(Long postId, String userEmail, String action);
+
+    // used when a report is deleted
+    void deleteByPostId(Long postId);
 }

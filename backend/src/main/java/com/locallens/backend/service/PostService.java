@@ -7,11 +7,15 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.locallens.backend.model.Post;
 import com.locallens.backend.repository.CommentRepository;
@@ -32,6 +36,12 @@ public class PostService {
     @Autowired
     private SimilarityService similarityService;
 
+    @Autowired
+    private IncidentPolicy incidentPolicy;
+
+    @Autowired
+    private AlertService alertService;
+
     // ============================================================
     // BASIC OPERATIONS
     // ============================================================
@@ -49,12 +59,50 @@ public class PostService {
         return postRepository.findByAreaIgnoreCase(area);
     }
 
+    // A member may report an incident only ONCE. The three AI checks then run side by side.
     public Post createPost(Post post) {
+        String reporter = post.getPostedBy();
+        if (reporter != null && !reporter.isBlank() && !reporter.startsWith("anonymous")
+                && alreadyReported(post, reporter)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "You already reported this incident. Ask your neighbours to confirm it instead of posting it again.");
+        }
+
         post.setEmoji(getEmoji(post.getCategory()));
         post.setColor(getColor(post.getCategory()));
-        post.setCredibility(aiService.checkCredibility(post.getContent(), post.getCategory()));
-        post.setSeverity(aiService.getSeverity(post.getContent(), post.getCategory()));
-        return postRepository.save(post);
+
+        String content = post.getContent();
+        String category = post.getCategory();
+
+        CompletableFuture<String> credibility =
+            CompletableFuture.supplyAsync(() -> aiService.checkCredibility(content, category));
+        CompletableFuture<String> severity =
+            CompletableFuture.supplyAsync(() -> aiService.getSeverity(content, category));
+        CompletableFuture<String> persistence =
+            CompletableFuture.supplyAsync(() -> aiService.getPersistence(content, category));
+
+        post.setCredibility(credibility.join());
+        post.setSeverity(severity.join());
+        post.setPersistence(persistence.join());
+
+        Post saved = postRepository.save(post);
+        alertService.onNewReport(saved);   // serious, AI-checked reports are emailed to people in that area
+        return saved;
+    }
+
+    // true if this member already has a report in the SAME incident as the new one
+    private boolean alreadyReported(Post newReport, String reporter) {
+        Post draft = new Post();
+        draft.setId(-1L);   // not saved: only used to look for similar reports
+        draft.setArea(newReport.getArea());
+        draft.setCategory(newReport.getCategory());
+        draft.setContent(newReport.getContent());
+        draft.setCreatedAt(LocalDateTime.now());
+
+        for (Post p : findGroup(draft)) {
+            if (p.getId() != null && p.getId() > 0 && reporter.equals(p.getPostedBy())) return true;
+        }
+        return false;
     }
 
     public Post editPost(Long id, Post updatedPost, String email) {
@@ -73,6 +121,7 @@ public class PostService {
         post.setColor(getColor(updatedPost.getCategory()));
         post.setCredibility(aiService.checkCredibility(updatedPost.getContent(), updatedPost.getCategory()));
         post.setSeverity(aiService.getSeverity(updatedPost.getContent(), updatedPost.getCategory()));
+        post.setPersistence(aiService.getPersistence(updatedPost.getContent(), updatedPost.getCategory()));
 
         return postRepository.save(post);
     }
@@ -89,7 +138,7 @@ public class PostService {
     }
 
     // ============================================================
-    // DUPLICATE COUNT (used by /api/posts)
+    // DUPLICATE COUNT (used by the plain /api/posts list)
     // ============================================================
 
     public int getSimilarReportsCount(Post post) {
@@ -99,18 +148,29 @@ public class PostService {
     }
 
     // ============================================================
-    // GROUPING: which reports describe the SAME incident?  (TF-IDF)
+    // GROUPING: which reports describe the SAME incident?
+    //   same area + same category + close enough IN TIME + similar wording.
     // ============================================================
 
-    private List<Post> findGroup(Post seed) {
-        LocalDateTime since = LocalDateTime.now().minusHours(24);
+    public List<Post> findGroup(Post seed) {
+        LocalDateTime center = seed.getCreatedAt() != null ? seed.getCreatedAt() : LocalDateTime.now();
+        long widest = incidentPolicy.maxWindowHours();
         String areaKeyword = seed.getArea().split(",")[0].trim();
 
-        // same area + same category + last 24 hours
-        List<Post> candidates = postRepository.findSimilarPosts(areaKeyword, seed.getCategory(), since);
+        // everything in the same area and category around this report's own date
+        List<Post> candidates = postRepository.findSimilarPostsBetween(
+            areaKeyword, seed.getCategory(),
+            center.minusHours(widest), center.plusHours(widest));
 
-        List<Post> group = new ArrayList<>(similarityService.findSimilar(seed, candidates));
-        group.sort(Comparator.comparing(Post::getCreatedAt)); // oldest first
+        // reports are linked when they are inside both time windows and say the same thing
+        List<Post> group = new ArrayList<>(
+            similarityService.findGroup(seed, candidates, incidentPolicy::withinWindow));
+
+        group.sort((a, b) -> {
+            if (a.getCreatedAt() == null) return b.getCreatedAt() == null ? 0 : 1;
+            if (b.getCreatedAt() == null) return -1;
+            return a.getCreatedAt().compareTo(b.getCreatedAt());   // oldest first
+        });
         return group;
     }
 
@@ -150,6 +210,15 @@ public class PostService {
                 .distinct()
                 .toList();
 
+            // when was it first and last reported?
+            LocalDateTime lastReported = sameGroup.stream()
+                .map(Post::getCreatedAt)
+                .filter(Objects::nonNull)
+                .max(LocalDateTime::compareTo)
+                .orElse(original.getCreatedAt());
+
+            boolean ongoing = sameGroup.stream().anyMatch(p -> "Ongoing".equals(p.getPersistence()));
+
             long supports = 0;
             long disputes = 0;
             for (Post p : sameGroup) {
@@ -177,7 +246,9 @@ public class PostService {
             entry.put("color", original.getColor());
             entry.put("credibility", original.getCredibility());
             entry.put("severity", original.getSeverity());
-            entry.put("createdAt", original.getCreatedAt());
+            entry.put("persistence", ongoing ? "Ongoing" : original.getPersistence());
+            entry.put("createdAt", original.getCreatedAt());          // first reported
+            entry.put("lastReportedAt", lastReported);                // latest report
             entry.put("reportedBy", reporters);
             entry.put("reportCount", sameGroup.size());
             entry.put("variants", variants);
@@ -283,7 +354,7 @@ public class PostService {
     }
 
     // ============================================================
-    // REPORTER REPUTATION
+    // OLD REPORTER SCORE (the screens now use RewardService; kept so nothing else breaks)
     // ============================================================
 
     public Map<String, Object> getTrustScore(String email) {

@@ -188,6 +188,31 @@ public class AiService {
     }
 
     // ============================================================
+    // 6. HOW LONG DOES THIS KIND OF PROBLEM LAST?
+    //    returns "Momentary", "Short" or "Ongoing" (null if the AI is unavailable)
+    // ============================================================
+
+    public String getPersistence(String content, String category) {
+        String prompt = UNTRUSTED
+            + "A community report in the category " + category + " says: \"" + content + "\". "
+            + "How long does this kind of situation usually last? Reply with EXACTLY ONE WORD: "
+            + "Momentary (minutes to a few hours, for example an accident, a fire or a brief traffic jam), "
+            + "Short (about a day, for example a power cut, a water supply cut or flooding after rain), or "
+            + "Ongoing (several days or longer, for example a pothole, a broken street light, uncollected "
+            + "garbage, a blocked drain, or anything described as lasting days or weeks). "
+            + "Respond with ONLY the word.";
+
+        String result = callGroq(prompt, 10, 0.0);
+        if (result == null) return null;   // unknown: the category default is used instead
+
+        result = result.toLowerCase();
+        if (result.contains("moment")) return "Momentary";
+        if (result.contains("ongoing")) return "Ongoing";
+        if (result.contains("short")) return "Short";
+        return null;
+    }
+
+    // ============================================================
     // GROQ PLUMBING
     // ============================================================
 

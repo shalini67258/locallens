@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createPost, uploadPostImage } from '../services/postService';
+import { createPost, uploadPostImage, confirmPost, findSimilarReports } from '../services/postService';
+import { isLoggedIn } from '../services/authService';
 
 function PostCreate() {
   const navigate = useNavigate();
@@ -26,9 +27,17 @@ function PostCreate() {
   const [content, setContent] = useState('');
   const [category, setCategory] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [locationSearch, setLocationSearch] = useState('');
   const [locationSuggestions, setLocationSuggestions] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
+
+  // "this was already reported" check
+  const [similar, setSimilar] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState([]);
+  const [confirmedId, setConfirmedId] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const [similarError, setSimilarError] = useState('');
 
   // Attach the camera stream to the <video> once the camera window is on screen
   useEffect(() => {
@@ -44,6 +53,44 @@ function PostCreate() {
       if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
     };
   }, []);
+
+  // While you type: does a report of this incident already exist?
+  useEffect(() => {
+    setSimilarError('');
+    if (!area || !category || content.trim().length < 15) {
+      setSimilar([]);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const data = await findSimilarReports(area, category, content.trim());
+        setSimilar(data.matches || []);
+      } catch (e) {
+        setSimilar([]);
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [area, category, content]);
+
+  const visibleSimilar = similar.filter((m) => !dismissedIds.includes(m.id));
+
+  const handleConfirmExisting = async (match) => {
+    if (!isLoggedIn()) {
+      navigate('/login');
+      return;
+    }
+    setConfirming(true);
+    setSimilarError('');
+    try {
+      await confirmPost(match.id);
+      setConfirmedId(match.id);
+      setTimeout(() => navigate('/feed'), 2200);
+    } catch (e) {
+      setSimilarError(e.message);
+    } finally {
+      setConfirming(false);
+    }
+  };
 
   const suggestions = {
     Emergency: [
@@ -286,10 +333,14 @@ function PostCreate() {
 
   // ---------------- SUBMIT ----------------
   const handleSubmit = async () => {
+    if (submitting) return;   // ignore a second click while the first is being sent
+
     if (!area || !category || !content) {
       alert('Please fill area, category and content!');
       return;
     }
+
+    setSubmitting(true);
     try {
       const newPost = await createPost({ area, category, content });
 
@@ -302,20 +353,34 @@ function PostCreate() {
       }
 
       setSubmitted(true);
-      setTimeout(() => navigate('/feed'), 2000);
+      setTimeout(() => navigate('/feed'), 2500);
     } catch (error) {
+      setSubmitting(false);   // allow another try after an error
       alert('Could not post: ' + error.message + '\n(Make sure the backend is running on port 8080)');
     }
   };
 
+  if (confirmedId) {
+    return (
+      <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center px-6">
+        <div className="text-center">
+          <div className="text-8xl mb-6">🤝</div>
+          <h2 className="text-3xl font-black mb-3">Thanks for confirming!</h2>
+          <p className="text-gray-400 text-lg">You earn points if the community agrees with you.</p>
+          <p className="text-gray-500 text-sm mt-2">Taking you to the feed...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (submitted) {
     return (
-      <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center">
+      <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center px-6">
         <div className="text-center">
           <div className="text-8xl mb-6">✅</div>
           <h2 className="text-4xl font-black mb-4">Update Posted!</h2>
-          <p className="text-gray-400 text-lg">Taking you to feed...</p>
-          <p className="text-gray-500 text-sm mt-2">Posted at {timePosted}</p>
+          <p className="text-gray-300 text-lg">You earn points when 3 neighbours confirm it.</p>
+          <p className="text-gray-500 text-sm mt-2">Posted at {timePosted}. Taking you to the feed...</p>
         </div>
       </div>
     );
@@ -377,7 +442,7 @@ function PostCreate() {
 
         <div className="text-center mb-8">
           <h2 className="text-3xl font-black mb-2">Share What's Happening 🌍</h2>
-          <p className="text-gray-400">Help your neighbors stay informed, in real time</p>
+          <p className="text-gray-400">Help your neighbours stay informed, in real time</p>
         </div>
 
         {/* STEP 1 - AREA */}
@@ -442,7 +507,7 @@ function PostCreate() {
             ].map((cat) => (
               <button
                 key={cat.value}
-                onClick={() => { setCategory(cat.value); setContent(''); }}
+                onClick={() => { setCategory(cat.value); setContent(''); setDismissedIds([]); }}
                 className={`px-4 py-2 rounded-full text-sm font-semibold transition
                   ${category === cat.value
                     ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg'
@@ -568,15 +633,65 @@ function PostCreate() {
           )}
         </div>
 
-        <p className="text-gray-500 text-xs mb-6 text-center">
+        {/* ALREADY REPORTED? confirm it instead of posting it again */}
+        {visibleSimilar.length > 0 && (
+          <div className="mb-6 bg-yellow-500/10 border border-yellow-500/30 rounded-2xl p-4">
+            <p className="text-yellow-300 font-bold text-sm">👀 A report like this already exists</p>
+            <p className="text-gray-300 text-xs mt-1 mb-3">
+              If it is the same thing, confirm it instead of posting it again. More confirmations make it more trusted for everyone,
+              and you earn points if the community agrees with you. Only the first report of an incident earns points.
+            </p>
+
+            {visibleSimilar.map((m) => (
+              <div key={m.id} className="bg-black/30 rounded-xl p-3 mb-2">
+                <p className="text-white text-sm font-semibold">{m.emoji} {m.content}</p>
+                <p className="text-gray-400 text-xs mt-1">
+                  {m.verdict} · {m.trustScore}% · {m.reportCount} report{m.reportCount > 1 ? 's' : ''} · ✅ {m.confirmedCount || 0} confirmed · ❌ {m.deniedCount || 0} denied
+                </p>
+
+                {m.mine ? (
+                  <p className="text-orange-300 text-xs mt-2">
+                    You already reported this one. Ask your neighbours to confirm it, instead of posting it again.
+                  </p>
+                ) : (
+                  <button
+                    onClick={() => handleConfirmExisting(m)}
+                    disabled={confirming}
+                    className="mt-2 bg-green-500/20 text-green-300 border border-green-500/30 px-4 py-2 rounded-full text-xs font-bold hover:bg-green-500/30 transition disabled:opacity-50"
+                  >
+                    {confirming ? 'Confirming...' : '✅ I see this too: confirm it'}
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {similarError && <p className="text-red-400 text-xs mt-1">{similarError}</p>}
+
+            <button
+              onClick={() => setDismissedIds([...dismissedIds, ...visibleSimilar.map((m) => m.id)])}
+              className="text-gray-400 text-xs mt-2 hover:text-white transition"
+            >
+              No, this is a different incident
+            </button>
+            <p className="text-gray-500 text-[11px] mt-1">
+              If you post anyway, it joins that report and earns no reward.
+            </p>
+          </div>
+        )}
+
+        <p className="text-gray-500 text-xs mb-2 text-center">
           🕐 Posted automatically at {timePosted} on {datePosted}
+        </p>
+        <p className="text-gray-400 text-xs mb-6 text-center">
+          🏅 You earn points when 3 neighbours confirm your report. Posting alone earns nothing.
         </p>
 
         <button
           onClick={handleSubmit}
-          className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 py-4 rounded-2xl font-black text-lg shadow-2xl shadow-cyan-500/30 hover:scale-105 transition"
+          disabled={submitting}
+          className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 py-4 rounded-2xl font-black text-lg shadow-2xl shadow-cyan-500/30 hover:scale-105 transition disabled:opacity-50 disabled:hover:scale-100"
         >
-          🚀 Post Update
+          {submitting ? 'Posting...' : '🚀 Post Update'}
         </button>
 
         <button

@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 import org.springframework.stereotype.Service;
 
@@ -14,10 +15,22 @@ import com.locallens.backend.model.Post;
 @Service
 public class SimilarityService {
 
-    // Two posts merge if cosine similarity >= THRESHOLD AND they share at least MIN_SHARED_WORDS.
-    // Too many wrong merges? RAISE THRESHOLD (e.g. 0.55). Too few merges? LOWER it (e.g. 0.35).
-    public static final double THRESHOLD = 0.45;
+    // Two reports are "the same incident" if cosine similarity >= THRESHOLD AND they share at least MIN_SHARED_WORDS.
+    // 0.35 keeps precision high: wrongly merging two different incidents is worse than leaving two apart.
+    public static final double THRESHOLD = 0.35;
     public static final int MIN_SHARED_WORDS = 2;
+
+    // only the evaluation tools change this, to compare thresholds
+    private double threshold = THRESHOLD;
+
+    public SimilarityService withThreshold(double value) {
+        this.threshold = value;
+        return this;
+    }
+
+    public double getThreshold() {
+        return threshold;
+    }
 
     // Filler words that say nothing about WHAT happened
     private static final Set<String> STOP_WORDS = new HashSet<>(List.of(
@@ -51,9 +64,7 @@ public class SimilarityService {
         for (String w : words) SYNONYMS.put(w, canonical);
     }
 
-    // ============================================================
-    // STEP A: text -> list of meaningful words
-    // ============================================================
+    // text -> list of meaningful words
     public List<String> tokenize(String text) {
         List<String> out = new ArrayList<>();
         if (text == null) return out;
@@ -83,27 +94,23 @@ public class SimilarityService {
         return w;
     }
 
-    // ============================================================
-    // STEP B: which of the candidate posts describe the SAME incident as the seed?
-    // ============================================================
-    public List<Post> findSimilar(Post seed, List<Post> candidates) {
+    // Which reports belong to the SAME incident as the seed?
+    // Reports are LINKED when `allowed` says they may be grouped (same time window) and they say the same
+    // thing or are similar enough. An incident is every report connected through those links.
+    public List<Post> findGroup(Post seed, List<Post> candidates, BiPredicate<Post, Post> allowed) {
         List<Post> docs = new ArrayList<>(candidates);
 
-        int seedIdx = -1;
-        for (int i = 0; i < docs.size(); i++) {
-            if (docs.get(i).getId().equals(seed.getId())) {
-                seedIdx = i;
+        boolean seedIncluded = false;
+        for (Post p : docs) {
+            if (p.getId().equals(seed.getId())) {
+                seedIncluded = true;
                 break;
             }
         }
-        if (seedIdx == -1) {
-            docs.add(seed);
-            seedIdx = docs.size() - 1;
-        }
-
+        if (!seedIncluded) docs.add(seed);
         int n = docs.size();
 
-        // tokens for every post + document frequency (in how many posts does each word appear?)
+        // tokens for every report + in how many reports does each word appear?
         List<List<String>> tokens = new ArrayList<>();
         Map<String, Integer> df = new HashMap<>();
         for (Post p : docs) {
@@ -112,34 +119,64 @@ public class SimilarityService {
             for (String term : new HashSet<>(t)) df.merge(term, 1, Integer::sum);
         }
 
-        // IDF: rare words weigh more, words found in every post weigh less
+        // IDF: rare words weigh more, words found in every report weigh less
         Map<String, Double> idf = new HashMap<>();
         for (Map.Entry<String, Integer> e : df.entrySet()) {
             idf.put(e.getKey(), Math.log((n + 1.0) / (e.getValue() + 1.0)) + 1.0);
         }
 
-        Map<String, Double> seedVec = vector(tokens.get(seedIdx), idf);
+        List<Map<String, Double>> vectors = new ArrayList<>();
+        for (List<String> t : tokens) vectors.add(vector(t, idf));
 
-        List<Post> result = new ArrayList<>();
-        for (int i = 0; i < docs.size(); i++) {
-            Post p = docs.get(i);
+        // link similar reports (union-find)
+        int[] parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
 
-            if (i == seedIdx) { result.add(p); continue; }
+        for (int i = 0; i < n; i++) {
+            for (int j = i + 1; j < n; j++) {
+                Post a = docs.get(i);
+                Post b = docs.get(j);
+                if (!allowed.test(a, b)) continue;
 
-            // identical wording always merges
-            if (p.getContent().equalsIgnoreCase(seed.getContent())) { result.add(p); continue; }
+                boolean sameText = a.getContent().equalsIgnoreCase(b.getContent());
+                boolean similar = sharedWords(vectors.get(i), vectors.get(j)) >= MIN_SHARED_WORDS
+                    && cosine(vectors.get(i), vectors.get(j)) >= threshold;
 
-            Map<String, Double> v = vector(tokens.get(i), idf);
-            if (sharedWords(seedVec, v) >= MIN_SHARED_WORDS && cosine(seedVec, v) >= THRESHOLD) {
-                result.add(p);
+                if (sameText || similar) {
+                    int ra = root(parent, i);
+                    int rb = root(parent, j);
+                    if (ra != rb) parent[ra] = rb;
+                }
             }
         }
-        return result;
+
+        int seedIndex = 0;
+        for (int i = 0; i < n; i++) {
+            if (docs.get(i).getId().equals(seed.getId())) seedIndex = i;
+        }
+        int seedRoot = root(parent, seedIndex);
+
+        List<Post> group = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (root(parent, i) == seedRoot) group.add(docs.get(i));
+        }
+        return group;
     }
 
-    // ============================================================
-    // MATH
-    // ============================================================
+    private int root(int[] parent, int x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    }
+
+    // Older, simpler version: only reports similar to the seed itself (no chaining). Kept for tests.
+    public List<Post> findSimilar(Post seed, List<Post> candidates) {
+        return findGroup(seed, candidates, (a, b) -> a.getId().equals(seed.getId()) || b.getId().equals(seed.getId()))
+            .stream()
+            .toList();
+    }
 
     // TF-IDF vector: word -> (how many times it appears) x (how rare it is)
     private Map<String, Double> vector(List<String> tokens, Map<String, Double> idf) {
