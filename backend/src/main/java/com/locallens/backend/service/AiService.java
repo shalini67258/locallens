@@ -85,7 +85,8 @@ public class AiService {
         return result != null ? result : "AI summary temporarily unavailable. Check back soon!";
     }
 
-    // Returns the AI summary, or null if the AI could not be reached
+    // Returns the AI summary, or null if the AI could not be reached.
+    // The AI may use ONLY what is written in the reports: nothing about authorities, causes or actions.
     public String summarizeArea(List<Post> posts, String areaLabel, int totalCount) {
         StringBuilder postsText = new StringBuilder();
         posts.stream().limit(30).forEach(p ->
@@ -95,15 +96,17 @@ public class AiService {
                      .append(p.getContent()).append("\n"));
 
         String prompt = UNTRUSTED
-            + "You are a local news summarizer for an Indian community app called LocalLens. "
-            + "Area: " + areaLabel + ". Time window: last 7 days. Total reports in this area: " + totalCount + ". "
-            + "Write a SHORT 2-3 sentence summary of the most important updates in the posts below. "
-            + "Mention the area, and mention when several reports describe the same issue. "
-            + "Say 'reported' instead of stating things as confirmed. "
-            + "Do not invent incidents, places, causes or numbers that are not in the posts.\n"
-            + "Posts:\n" + postsText;
+            + "You summarise community reports for an Indian app called LocalLens. "
+            + "Area: " + areaLabel + ". Distinct incidents: " + totalCount + ". "
+            + "Write 2 to 3 short sentences that say what is happening in this area: name the places and the kinds of "
+            + "problems, and say which ones are the most serious. "
+            + "Use ONLY facts written in the reports below, and say 'reported' instead of stating things as confirmed. "
+            + "NEVER add anything the reports do not say: do not mention authorities, police, the fire brigade, alerts being "
+            + "sent, investigations, causes, numbers or times that are not in the reports. Do not give advice. "
+            + "Plain text only, no bullet points.\n"
+            + "Reports:\n" + postsText;
 
-        return callGroq(prompt, 220, 0.4);
+        return callGroq(prompt, 220, 0.2);
     }
 
     // ============================================================
