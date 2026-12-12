@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,27 +64,38 @@ public class PostController {
     private PostRepository postRepository;
 
     // ============================================================
-    // READ
+    // READ  (other members' email addresses are never sent)
     // ============================================================
 
     @GetMapping
-    public ResponseEntity<List<Post>> getAllPosts() {
-        return ResponseEntity.ok(postService.getAllPosts());
+    public ResponseEntity<List<Post>> getAllPosts(
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        return ResponseEntity.ok(maskPosts(postService.getAllPosts(), getEmailOrNull(authHeader)));
     }
 
     // Feed: similar reports of the same incident are grouped into one card
     @GetMapping("/merged")
-    public ResponseEntity<List<Map<String, Object>>> getMergedPosts() {
+    public ResponseEntity<List<Map<String, Object>>> getMergedPosts(
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        String me = getEmailOrNull(authHeader);
+
         List<Post> allPosts = postRepository.findAllByOrderByCreatedAtDesc();
         List<Map<String, Object>> cards = postService.mergeSimilarPosts(allPosts);
-        cards = rewardService.withReporterInfo(cards);   // names and badges instead of emails
+        cards = rewardService.withReporterInfo(cards);   // names and badges
         cards = moderationService.withFlagInfo(cards);   // flag counts and "under review"
+
+        for (Map<String, Object> card : cards) hideOtherMembers(card, me);
         return ResponseEntity.ok(cards);
     }
 
     @GetMapping("/area/{area}")
-    public ResponseEntity<List<Post>> getPostsByArea(@PathVariable String area) {
-        return ResponseEntity.ok(postService.getPostsByArea(area));
+    public ResponseEntity<List<Post>> getPostsByArea(
+        @PathVariable String area,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        return ResponseEntity.ok(maskPosts(postService.getPostsByArea(area), getEmailOrNull(authHeader)));
     }
 
     // Real stats, including the real "AI verified" percentage
@@ -212,7 +224,8 @@ public class PostController {
     // CREATE / EDIT / DELETE
     // ============================================================
 
-    // A member can report an incident only once; the clear message is returned as {"error": "..."}
+    // A member can report an incident only once. The answer says how many people reported it
+    // (similarCount = the others), so the app can tell you "you are the 3rd person to report this".
     @PostMapping
     public ResponseEntity<?> createPost(
         @RequestBody Post post,
@@ -222,7 +235,10 @@ public class PostController {
         post.setPostedBy(email != null ? email : "anonymous");
 
         try {
-            return ResponseEntity.ok(postService.createPost(post));
+            Post saved = postService.createPost(post);
+            List<Post> group = postService.findGroup(saved);
+            saved.setSimilarCount(Math.max(0, group.size() - 1));
+            return ResponseEntity.ok(saved);
         } catch (ResponseStatusException e) {
             Map<String, String> error = new HashMap<>();
             error.put("error", e.getReason() == null ? "Could not create the report" : e.getReason());
@@ -370,8 +386,59 @@ public class PostController {
     }
 
     // ============================================================
-    // HELPER
+    // PRIVACY HELPERS
     // ============================================================
+
+    // other members' emails become "member"; your own email stays so the app knows which reports are yours
+    private List<Post> maskPosts(List<Post> posts, String me) {
+        List<Post> out = new ArrayList<>();
+        for (Post p : posts) {
+            Post copy = new Post();
+            BeanUtils.copyProperties(p, copy);
+
+            String by = p.getPostedBy();
+            boolean anonymous = by == null || by.startsWith("anonymous");
+            boolean mine = me != null && me.equals(by);
+            if (!anonymous && !mine) copy.setPostedBy("member");
+
+            out.add(copy);
+        }
+        return out;
+    }
+
+    // on a feed card: other reporters' emails become "member", names become "First L."
+    private void hideOtherMembers(Map<String, Object> card, String me) {
+        if (card.get("reportedBy") instanceof List<?> list) {
+            List<String> masked = new ArrayList<>();
+            for (Object o : list) {
+                String e = o == null ? "" : o.toString();
+                if (e.startsWith("anonymous") || (me != null && me.equals(e))) masked.add(e);
+                else masked.add("member");
+            }
+            card.put("reportedBy", masked);
+        }
+
+        if (card.get("reporterInfo") instanceof List<?> infos) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Object o : infos) {
+                if (o instanceof Map<?, ?> raw) {
+                    Map<String, Object> copy = new HashMap<>();
+                    raw.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                    copy.put("name", shortName(String.valueOf(copy.get("name"))));
+                    out.add(copy);
+                }
+            }
+            card.put("reporterInfo", out);
+        }
+    }
+
+    // "Shalini Aligeti" -> "Shalini A."
+    private String shortName(String name) {
+        if (name == null || name.isBlank() || name.equals("null")) return "Member";
+        String[] parts = name.trim().split("\\s+");
+        if (parts.length == 1) return parts[0];
+        return parts[0] + " " + parts[parts.length - 1].charAt(0) + ".";
+    }
 
     private String getEmailOrNull(String authHeader) {
         if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;

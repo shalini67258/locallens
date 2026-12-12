@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SERVER_URL } from '../services/postService';
+import { getLiveCity } from '../services/locationService';
 
 const VERDICT_STYLE = {
   'Very Likely Happening': 'bg-green-500/20 text-green-400',
@@ -29,21 +30,29 @@ function AreaSummary({ selectedLang, onTranslate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [usingLive, setUsingLive] = useState(false);
 
   const requestRef = useRef(0);   // ignore answers from older requests
 
-  // The summary is always for the logged-in user's registered city (the server reads it from the database).
+  // Live city (from your location) first; otherwise the city saved in your profile.
   const load = async () => {
     const id = ++requestRef.current;
     setLoading(true);
     setError('');
+
+    const live = getLiveCity();
+    setUsingLive(!!live);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 40000);   // never "stuck" forever
 
     try {
       const token = localStorage.getItem('locallens_token');
-      const res = await fetch(`${SERVER_URL}/api/summary?mine=true`, {
+      const url = live
+        ? `${SERVER_URL}/api/summary?area=${encodeURIComponent(live)}`
+        : `${SERVER_URL}/api/summary?mine=true`;
+
+      const res = await fetch(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: controller.signal,
       });
@@ -123,17 +132,18 @@ function AreaSummary({ selectedLang, onTranslate }) {
 
         {data && !loading && (
           <p className="text-gray-400 text-sm mb-4">
+            {usingLive && <span className="text-cyan-300">📍 Based on your live location · </span>}
             {hasReports
               ? `${data.count} incident${data.count === 1 ? '' : 's'} from ${data.reports} report${data.reports === 1 ? '' : 's'} · ${data.window}`
               : data.window}
           </p>
         )}
 
-        {/* ask the user to log in or set a city, instead of a search box */}
-        {data && !loading && !data.loggedIn && (
+        {/* only when there is neither live location nor a saved city */}
+        {data && !loading && !usingLive && data.loggedIn === false && (
           <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-2xl p-4 mb-5 flex items-center justify-between gap-3 flex-wrap">
             <p className="text-cyan-200 text-sm">
-              Login and set your city to get the summary for your own area. This is All India for now.
+              Allow your location (bottom left), or login and set your city, to see your own area. This is All India for now.
             </p>
             <button
               onClick={() => navigate('/login')}
@@ -143,10 +153,10 @@ function AreaSummary({ selectedLang, onTranslate }) {
             </button>
           </div>
         )}
-        {data && !loading && data.loggedIn && !data.hasCity && (
+        {data && !loading && !usingLive && data.loggedIn === true && data.hasCity === false && (
           <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-4 mb-5 flex items-center justify-between gap-3 flex-wrap">
             <p className="text-yellow-200 text-sm">
-              Set your city in your profile to get the summary for your own area. This is All India for now.
+              Allow your location (bottom left), or set your city in your profile. This is All India for now.
             </p>
             <button
               onClick={() => navigate('/profile')}

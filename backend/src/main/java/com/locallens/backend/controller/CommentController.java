@@ -1,6 +1,6 @@
-
 package com.locallens.backend.controller;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,14 +23,12 @@ import com.locallens.backend.repository.CommentRepository;
 import com.locallens.backend.repository.PostRepository;
 import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.AiService;
+import com.locallens.backend.service.ModerationService;
 import com.locallens.backend.service.PostService;
 
 @RestController
 @RequestMapping("/api/comments")
-@CrossOrigin(origins = {
-    "http://localhost:3000",
-    "https://locallens-nccs.onrender.com"
-})
+@CrossOrigin(origins = {"http://localhost:3000", "https://locallens-nccs.onrender.com"})
 public class CommentController {
 
     @Autowired
@@ -48,172 +46,139 @@ public class CommentController {
     @Autowired
     private PostService postService;
 
-    // GET all comments for a post + credibility statistics
+    @Autowired
+    private ModerationService moderationService;
+
+    // GET comments + support/dispute counts. Other members' email addresses are never sent.
     @GetMapping("/post/{postId}")
     public ResponseEntity<Map<String, Object>> getComments(
-            @PathVariable Long postId) {
+        @PathVariable Long postId,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        String me = getEmailOrNull(authHeader);
+        List<Comment> comments = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
 
-        List<Comment> comments =
-                commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
-
-        Long supports =
-                commentRepository.countByPostIdAndAiVerdict(
-                        postId, "Supports");
-
-        Long disputes =
-                commentRepository.countByPostIdAndAiVerdict(
-                        postId, "Disputes");
+        Long supports = commentRepository.countByPostIdAndAiVerdict(postId, "Supports");
+        Long disputes = commentRepository.countByPostIdAndAiVerdict(postId, "Disputes");
 
         String likelihood;
-
         long total = supports + disputes;
-
         if (total == 0) {
             likelihood = "Unverified";
         } else {
             double ratio = (double) supports / total;
+            if (ratio >= 0.7) likelihood = "More Likely Happened";
+            else if (ratio <= 0.3) likelihood = "Less Likely Happened";
+            else likelihood = "Unclear / Mixed Reports";
+        }
 
-            if (ratio >= 0.7) {
-                likelihood = "More Likely Happened";
-            } else if (ratio <= 0.3) {
-                likelihood = "Less Likely Happened";
-            } else {
-                likelihood = "Unclear / Mixed Reports";
-            }
+        List<Map<String, Object>> safe = new ArrayList<>();
+        for (Comment c : comments) {
+            boolean mine = me != null && me.equals(c.getCommentedBy());
+            Map<String, Object> m = new HashMap<>();
+            m.put("id", c.getId());
+            m.put("postId", c.getPostId());
+            m.put("text", c.getText());
+            m.put("aiVerdict", c.getAiVerdict());
+            m.put("createdAt", c.getCreatedAt());
+            m.put("commentedBy", mine ? c.getCommentedBy() : "Member");
+            m.put("mine", mine);
+            safe.add(m);
         }
 
         Map<String, Object> response = new HashMap<>();
-
-        response.put("comments", comments);
+        response.put("comments", safe);
         response.put("supports", supports);
         response.put("disputes", disputes);
         response.put("likelihood", likelihood);
-
         return ResponseEntity.ok(response);
     }
 
-    // ADD comment:
-    // Login required
-    // One comment per user per post
-    // Reporters cannot comment on their own incident
+    // ADD comment: login required, ONE comment per user, reporters can't comment on their own incident
     @PostMapping("/post/{postId}")
     public ResponseEntity<?> addComment(
-            @PathVariable Long postId,
-            @RequestBody Map<String, String> body,
-            @RequestHeader(
-                    value = "Authorization",
-                    required = false
-            ) String authHeader) {
-
+        @PathVariable Long postId,
+        @RequestBody Map<String, String> body,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
         Map<String, String> error = new HashMap<>();
 
-        // Check login
         String email = getEmailOrNull(authHeader);
-
         if (email == null) {
             error.put("error", "Please login to comment");
-
             return ResponseEntity.status(401).body(error);
         }
 
-        // Validate comment text
         String text = body.get("text");
-
         if (text == null || text.trim().isEmpty()) {
             error.put("error", "Comment cannot be empty");
-
-            return ResponseEntity.badRequest().body(error);
+            return ResponseEntity.status(400).body(error);
         }
-
-        text = text.trim();
-
         if (text.length() > 300) {
-            error.put(
-                    "error",
-                    "Comment is too long (max 300 characters)"
-            );
-
-            return ResponseEntity.badRequest().body(error);
+            error.put("error", "Comment is too long (max 300 characters)");
+            return ResponseEntity.status(400).body(error);
         }
 
-        // Find post
         Post post = postRepository.findById(postId).orElse(null);
-
         if (post == null) {
             error.put("error", "Post not found");
-
             return ResponseEntity.status(404).body(error);
         }
 
-        // Reporters cannot verify their own incident
-        if (email.equals(post.getPostedBy())
-                || postService.getGroupReporters(post).contains(email)) {
-
-            error.put(
-                    "error",
-                    "You reported this - other people verify it"
-            );
-
-            return ResponseEntity.badRequest().body(error);
+        // Anyone who reported this incident (even in different words) can't comment on it
+        if (email.equals(post.getPostedBy()) || postService.getGroupReporters(post).contains(email)) {
+            error.put("error", "You reported this - other people verify it");
+            return ResponseEntity.status(400).body(error);
         }
 
-        // Prevent duplicate comments from the same user
-        if (commentRepository.existsByPostIdAndCommentedBy(
-                postId, email)) {
-
-            error.put(
-                    "error",
-                    "You already commented on this report"
-            );
-
-            return ResponseEntity.badRequest().body(error);
+        if (commentRepository.existsByPostIdAndCommentedBy(postId, email)) {
+            error.put("error", "You already commented on this report");
+            return ResponseEntity.status(400).body(error);
         }
 
-        // Create comment
         Comment comment = new Comment();
-
         comment.setPostId(postId);
-        comment.setText(text);
+        comment.setText(text.trim());
         comment.setCommentedBy(email);
+        comment.setAiVerdict(aiService.analyzeComment(post.getContent(), text.trim()));
 
-        // AI analyzes whether the comment supports or disputes the post
-        String verdict = aiService.analyzeComment(
-                post.getContent(),
-                text
-        );
-
-        comment.setAiVerdict(verdict);
-
-        // Save comment
-        Comment savedComment = commentRepository.save(comment);
-
-        return ResponseEntity.ok(savedComment);
+        return ResponseEntity.ok(commentRepository.save(comment));
     }
 
-    // DELETE comment
+    // DELETE: login required; only the author (or an admin) may delete a comment
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteComment(
-            @PathVariable Long id) {
+    public ResponseEntity<Map<String, String>> deleteComment(
+        @PathVariable Long id,
+        @RequestHeader(value = "Authorization", required = false) String authHeader
+    ) {
+        Map<String, String> response = new HashMap<>();
+
+        String email = getEmailOrNull(authHeader);
+        if (email == null) {
+            response.put("error", "Please login");
+            return ResponseEntity.status(401).body(response);
+        }
+
+        Comment comment = commentRepository.findById(id).orElse(null);
+        if (comment == null) {
+            response.put("error", "Comment not found");
+            return ResponseEntity.status(404).body(response);
+        }
+
+        if (!email.equals(comment.getCommentedBy()) && !moderationService.isAdmin(email)) {
+            response.put("error", "You can only delete your own comment");
+            return ResponseEntity.status(403).body(response);
+        }
 
         commentRepository.deleteById(id);
-
-        return ResponseEntity.ok().build();
+        response.put("message", "Deleted");
+        return ResponseEntity.ok(response);
     }
 
-    // Extract email from JWT
     private String getEmailOrNull(String authHeader) {
-
-        if (authHeader == null
-                || !authHeader.startsWith("Bearer ")) {
-
-            return null;
-        }
-
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;
         try {
-            return jwtUtil.extractEmail(
-                    authHeader.substring(7)
-            );
-
+            return jwtUtil.extractEmail(authHeader.substring(7));
         } catch (Exception e) {
             return null;
         }

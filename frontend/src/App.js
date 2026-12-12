@@ -9,6 +9,8 @@ import Trends from './pages/Trends';
 import Dashboard from './pages/Dashboard';
 import ChatBot from './components/ChatBot';
 import AppNav from './components/AppNav';
+import LocationGate from './components/LocationGate';
+import FlashToast from './components/FlashToast';
 
 function App() {
   return (
@@ -26,6 +28,12 @@ function App() {
 
       {/* floating assistant, available on every page */}
       <ChatBot />
+
+      {/* asks for your location once, then follows you from city to city */}
+      <LocationGate />
+
+      {/* short messages such as "you are the 3rd person to report this" */}
+      <FlashToast />
 
       {/* phone tab bar: Home, Feed, Post, Me */}
       <AppNav />

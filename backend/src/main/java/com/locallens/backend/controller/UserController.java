@@ -23,6 +23,8 @@ import com.locallens.backend.security.JwtUtil;
 @CrossOrigin(origins = {"http://localhost:3000", "https://locallens-nccs.onrender.com"})
 public class UserController {
 
+    private static final String SESSION_MESSAGE = "Your session is out of date. Please log in again.";
+
     @Autowired
     private UserRepository userRepository;
 
@@ -37,14 +39,16 @@ public class UserController {
         Map<String, Object> response = new HashMap<>();
         String email = getEmailOrNull(authHeader);
         if (email == null) {
+            System.out.println("USER-API /me: no valid token was sent");
             response.put("error", "Please login");
             return ResponseEntity.status(401).body(response);
         }
 
-        Optional<User> user = userRepository.findByEmail(email);
+        Optional<User> user = findUser(email);
+        System.out.println("USER-API /me: token email='" + email + "' found in database=" + user.isPresent());
         if (user.isEmpty()) {
-            response.put("error", "User not found");
-            return ResponseEntity.status(404).body(response);
+            response.put("error", SESSION_MESSAGE);
+            return ResponseEntity.status(401).body(response);
         }
 
         response.put("name", user.get().getName());
@@ -72,10 +76,11 @@ public class UserController {
             return ResponseEntity.status(400).body(response);
         }
 
-        Optional<User> found = userRepository.findByEmail(email);
+        Optional<User> found = findUser(email);
+        System.out.println("USER-API /city: token email='" + email + "' found in database=" + found.isPresent());
         if (found.isEmpty()) {
-            response.put("error", "User not found");
-            return ResponseEntity.status(404).body(response);
+            response.put("error", SESSION_MESSAGE);
+            return ResponseEntity.status(401).body(response);
         }
 
         User user = found.get();
@@ -84,6 +89,20 @@ public class UserController {
 
         response.put("city", city);
         return ResponseEntity.ok(response);
+    }
+
+    // exact match first; if that fails, ignore upper/lower case and stray spaces
+    private Optional<User> findUser(String email) {
+        Optional<User> exact = userRepository.findByEmail(email);
+        if (exact.isPresent()) return exact;
+
+        String wanted = email.trim().toLowerCase();
+        for (User u : userRepository.findAll()) {
+            if (u.getEmail() != null && u.getEmail().trim().toLowerCase().equals(wanted)) {
+                return Optional.of(u);
+            }
+        }
+        return Optional.empty();
     }
 
     private String getEmailOrNull(String authHeader) {

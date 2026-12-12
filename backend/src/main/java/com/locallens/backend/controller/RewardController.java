@@ -45,20 +45,41 @@ public class RewardController {
         return ResponseEntity.ok(rewardService.myStats(email));
     }
 
-    // top reporters, optionally for one city
+    // top reporters, optionally for one city. Other members appear as "First L." only.
     @GetMapping("/leaderboard")
     public ResponseEntity<Map<String, Object>> leaderboard(
         @RequestParam(required = false) String city,
         @RequestParam(defaultValue = "10") int limit,
         @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        return ResponseEntity.ok(rewardService.leaderboard(city, limit, getEmailOrNull(authHeader)));
+        Map<String, Object> result = rewardService.leaderboard(city, limit, getEmailOrNull(authHeader));
+
+        if (result.get("entries") instanceof List<?> entries) {
+            for (Object o : entries) {
+                if (o instanceof Map<?, ?> raw) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> entry = (Map<String, Object>) raw;
+                    if (!Boolean.TRUE.equals(entry.get("you"))) {
+                        entry.put("name", shortName(String.valueOf(entry.get("name"))));
+                    }
+                }
+            }
+        }
+        return ResponseEntity.ok(result);
     }
 
     // reports that people are responding to right now
     @GetMapping("/hot")
     public ResponseEntity<List<Map<String, Object>>> hot(@RequestParam(required = false) String city) {
         return ResponseEntity.ok(hotReportService.hot(city));
+    }
+
+    // "Shalini Aligeti" -> "Shalini A."
+    private String shortName(String name) {
+        if (name == null || name.isBlank() || name.equals("null")) return "Member";
+        String[] parts = name.trim().split("\\s+");
+        if (parts.length == 1) return parts[0];
+        return parts[0] + " " + parts[parts.length - 1].charAt(0) + ".";
     }
 
     private String getEmailOrNull(String authHeader) {

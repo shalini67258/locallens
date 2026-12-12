@@ -1,3 +1,5 @@
+import { getLiveCity } from './locationService';
+
 export const SERVER_URL = 'http://localhost:8080';
 const BASE_URL = `${SERVER_URL}/api`;
 
@@ -21,13 +23,20 @@ const handle = async (response, fallback) => {
   return response.json();
 };
 
+// 1st, 2nd, 3rd, 4th ...
+const ordinal = (n) => {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
+
 export const getAllPosts = async () => {
-  const response = await fetch(`${BASE_URL}/posts`);
+  const response = await fetch(`${BASE_URL}/posts`, { headers: authHeader() });
   return response.json();
 };
 
 export const getMergedPosts = async () => {
-  const response = await fetch(`${BASE_URL}/posts/merged`);
+  const response = await fetch(`${BASE_URL}/posts/merged`, { headers: authHeader() });
   return response.json();
 };
 
@@ -37,7 +46,16 @@ export const createPost = async (post) => {
     headers: jsonHeaders(),
     body: JSON.stringify(post)
   });
-  return handle(response, 'Could not create post');
+  const saved = await handle(response, 'Could not create post');
+
+  // tell the user where they stand, for example "you are the 3rd person to report this incident"
+  const others = saved.similarCount || 0;
+  const message = others > 0
+    ? `You are the ${ordinal(others + 1)} person to report this incident. All ${others + 1} reports are merged into one card. Only the first reporter earns points: confirm other reports to earn yours.`
+    : 'You are the first to report this. You earn points when 3 neighbours confirm it.';
+  window.dispatchEvent(new CustomEvent('locallens-flash', { detail: message }));
+
+  return saved;
 };
 
 export const upvotePost = async (id) => {
@@ -82,7 +100,7 @@ export const editPost = async (id, post) => {
 };
 
 export const getComments = async (postId) => {
-  const response = await fetch(`${BASE_URL}/comments/post/${postId}`);
+  const response = await fetch(`${BASE_URL}/comments/post/${postId}`, { headers: authHeader() });
   return response.json();
 };
 
@@ -129,10 +147,15 @@ export const getAreaAlerts = async (city, since) => {
   return handle(response, 'Could not load alerts');
 };
 
-// The saved profile (name, email, city) from the database
+// The user's profile. While live location is on, "city" is the city you are in RIGHT NOW,
+// and "savedCity" is the city saved in your profile. The feed and the home page use "city".
+// This never logs you out: if it fails, the pages simply carry on without it.
 export const fetchMyProfile = async () => {
   const response = await fetch(`${BASE_URL}/user/me`, { headers: authHeader() });
-  return handle(response, 'Could not load profile');
+  const me = await handle(response, 'Could not load profile');
+
+  const live = getLiveCity();
+  return live ? { ...me, savedCity: me.city, city: live, usingLiveLocation: true } : me;
 };
 
 // Save the city permanently in the database
