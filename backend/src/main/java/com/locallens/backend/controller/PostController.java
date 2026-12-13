@@ -30,6 +30,7 @@ import com.locallens.backend.repository.PostRepository;
 import com.locallens.backend.repository.PostVerificationRepository;
 import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.AiService;
+import com.locallens.backend.service.MemberId;
 import com.locallens.backend.service.ModerationService;
 import com.locallens.backend.service.PostService;
 import com.locallens.backend.service.RewardService;
@@ -398,7 +399,7 @@ public class PostController {
 
             String by = p.getPostedBy();
             boolean anonymous = by == null || by.startsWith("anonymous");
-            boolean mine = me != null && me.equals(by);
+            boolean mine = me != null && me.equalsIgnoreCase(by);
             if (!anonymous && !mine) copy.setPostedBy("member");
 
             out.add(copy);
@@ -406,27 +407,35 @@ public class PostController {
         return out;
     }
 
-    // on a feed card: other reporters' emails become "member", names become "First L."
+    // on a feed card: other reporters' emails become "member", names become "First L.",
+    // and each real member gets an anonymous memberId so their public profile can be opened
     private void hideOtherMembers(Map<String, Object> card, String me) {
+        List<String> emails = new ArrayList<>();
         if (card.get("reportedBy") instanceof List<?> list) {
-            List<String> masked = new ArrayList<>();
-            for (Object o : list) {
-                String e = o == null ? "" : o.toString();
-                if (e.startsWith("anonymous") || (me != null && me.equals(e))) masked.add(e);
-                else masked.add("member");
-            }
-            card.put("reportedBy", masked);
+            for (Object o : list) emails.add(o == null ? "" : o.toString());
         }
+
+        List<String> masked = new ArrayList<>();
+        for (String e : emails) {
+            boolean anonymous = e.isBlank() || e.startsWith("anonymous");
+            boolean mine = me != null && me.equalsIgnoreCase(e);
+            masked.add(anonymous || mine ? e : "member");
+        }
+        card.put("reportedBy", masked);
 
         if (card.get("reporterInfo") instanceof List<?> infos) {
             List<Map<String, Object>> out = new ArrayList<>();
-            for (Object o : infos) {
-                if (o instanceof Map<?, ?> raw) {
-                    Map<String, Object> copy = new HashMap<>();
-                    raw.forEach((k, v) -> copy.put(String.valueOf(k), v));
-                    copy.put("name", shortName(String.valueOf(copy.get("name"))));
-                    out.add(copy);
-                }
+            for (int i = 0; i < infos.size(); i++) {
+                if (!(infos.get(i) instanceof Map<?, ?> raw)) continue;
+
+                Map<String, Object> copy = new HashMap<>();
+                raw.forEach((k, v) -> copy.put(String.valueOf(k), v));
+
+                String email = i < emails.size() ? emails.get(i) : "";
+                boolean anonymous = email.isBlank() || email.startsWith("anonymous");
+                copy.put("name", shortName(String.valueOf(copy.get("name"))));
+                copy.put("memberId", anonymous ? null : MemberId.of(email));
+                out.add(copy);
             }
             card.put("reporterInfo", out);
         }

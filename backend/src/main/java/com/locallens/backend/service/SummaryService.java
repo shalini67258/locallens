@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 import com.locallens.backend.model.Post;
 import com.locallens.backend.repository.PostRepository;
 
-// The summary for ONE area (the user's registered city, state or all of India).
+// The summary for ONE area (a city, a state, or all of India).
 // Every number is counted from real reports. The AI only writes the 2 to 3 sentence narrative from those reports.
 @Service
 public class SummaryService {
@@ -31,10 +31,10 @@ public class SummaryService {
     @Autowired
     private AiService aiService;
 
-    // look at the last 7 days; if there is nothing, widen to 30 days
-    private static final int[] WINDOWS_DAYS = {7, 30};
+    // look at the last 7 days; if there is nothing, widen step by step up to a year
+    private static final int[] WINDOWS_DAYS = {7, 30, 90, 365};
     private static final long CACHE_MS = 10 * 60 * 1000L;   // reuse a narrative for 10 minutes
-    private static final int MAX_LOCALITIES = 6;
+    private static final int MAX_GROUPS = 6;
     private static final int MAX_HIGHLIGHTS = 4;
 
     private record Cached(String narrative, int incidents, LocalDateTime newest, long savedAt) {
@@ -47,7 +47,7 @@ public class SummaryService {
         String raw = areaParam == null ? "" : areaParam.trim();
         boolean all = isAll(raw);
         String key = all ? "all" : raw.toLowerCase();
-        String label = all ? "All India" : raw;
+        String place = all ? "All India" : raw;
 
         // ---------- real reports in the area, newest first ----------
         List<Post> everything = postRepository.findAllByOrderByCreatedAtDesc();
@@ -71,7 +71,16 @@ public class SummaryService {
 
         // nothing to summarise: a fixed message, no AI call, nothing invented
         if (posts.isEmpty()) {
-            return emptyReply(label, days);
+            return emptyReply(place);
+        }
+
+        // the title says where this is, for example "Hyderabad, Telangana"
+        String label = place;
+        if (!all) {
+            String state = mostCommonState(posts);
+            if (!state.isEmpty() && !state.equalsIgnoreCase(place) && !place.toLowerCase().contains(state.toLowerCase())) {
+                label = place + ", " + state;
+            }
         }
 
         // ---------- one incident = one entry, however many people reported it ----------
@@ -79,9 +88,9 @@ public class SummaryService {
 
         Map<String, Integer> categoryCount = new LinkedHashMap<>();
         Map<String, String> categoryEmoji = new HashMap<>();
-        Map<String, Integer> localityCount = new LinkedHashMap<>();
-        Map<String, Set<String>> localityCategories = new HashMap<>();
-        Map<String, Integer> localityHigh = new HashMap<>();
+        Map<String, Integer> groupCount = new LinkedHashMap<>();
+        Map<String, Set<String>> groupCategories = new HashMap<>();
+        Map<String, Integer> groupHigh = new HashMap<>();
         int emergencies = 0;
         int verified = 0;
         int high = 0;
@@ -91,13 +100,14 @@ public class SummaryService {
             categoryCount.merge(category, 1, Integer::sum);
             categoryEmoji.putIfAbsent(category, str(inc.get("emoji")));
 
-            String locality = locality(str(inc.get("area")));
-            localityCount.merge(locality, 1, Integer::sum);
-            localityCategories.computeIfAbsent(locality, k -> new LinkedHashSet<>()).add(category);
+            // for a city: group by locality. For All India: group by state.
+            String group = all ? nonEmpty(stateOf(str(inc.get("area"))), "Unknown") : locality(str(inc.get("area")));
+            groupCount.merge(group, 1, Integer::sum);
+            groupCategories.computeIfAbsent(group, k -> new LinkedHashSet<>()).add(category);
 
             if ("High".equals(inc.get("severity"))) {
                 high++;
-                localityHigh.merge(locality, 1, Integer::sum);
+                groupHigh.merge(group, 1, Integer::sum);
             }
             if ("Emergency".equals(category)) emergencies++;
 
@@ -117,15 +127,15 @@ public class SummaryService {
             });
 
         List<Map<String, Object>> localities = new ArrayList<>();
-        localityCount.entrySet().stream()
+        groupCount.entrySet().stream()
             .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
-            .limit(MAX_LOCALITIES)
+            .limit(MAX_GROUPS)
             .forEach(e -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("name", e.getKey());
                 m.put("count", e.getValue());
-                m.put("categories", new ArrayList<>(localityCategories.get(e.getKey())));
-                m.put("high", localityHigh.getOrDefault(e.getKey(), 0));
+                m.put("categories", new ArrayList<>(groupCategories.get(e.getKey())));
+                m.put("high", groupHigh.getOrDefault(e.getKey(), 0));
                 localities.add(m);
             });
 
@@ -174,7 +184,7 @@ public class SummaryService {
                 narrative = ai;
                 usedAi = true;
             } else {
-                narrative = factsSentence(label, days, incidents.size(), posts.size(), categories, localities, high);
+                narrative = factsSentence(label, days, incidents.size(), posts.size(), categories, localities, high, all);
                 usedAi = false;
             }
         }
@@ -184,12 +194,12 @@ public class SummaryService {
         r.put("summary", narrative);
         r.put("count", incidents.size());        // distinct incidents
         r.put("reports", posts.size());          // individual reports
-        r.put("window", "last " + days + " days");
+        r.put("window", "last " + (days == 365 ? "year" : days + " days"));
         r.put("emergencies", emergencies);
         r.put("verified", verified);
         r.put("highPriority", high);
         r.put("categories", categories);
-        r.put("localities", localities);
+        r.put("localities", localities);         // localities for a city, states for All India
         r.put("highlights", highlights);
         r.put("usedAi", usedAi);
         r.put("cached", fromCache);
@@ -205,13 +215,13 @@ public class SummaryService {
 
     // ---------------- helpers ----------------
 
-    private Map<String, Object> emptyReply(String label, int days) {
+    private Map<String, Object> emptyReply(String label) {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("area", label);
-        r.put("summary", "No reports in " + label + " in the last " + days + " days yet. Be the first to post an update!");
+        r.put("summary", "No reports in " + label + " yet. Be the first to post an update!");
         r.put("count", 0);
         r.put("reports", 0);
-        r.put("window", "last " + days + " days");
+        r.put("window", "no reports yet");
         r.put("emergencies", 0);
         r.put("verified", 0);
         r.put("highPriority", 0);
@@ -237,7 +247,8 @@ public class SummaryService {
 
     // used only when the AI is unreachable: plain facts counted from the real reports
     private String factsSentence(String label, int days, int incidents, int reports,
-                                 List<Map<String, Object>> categories, List<Map<String, Object>> localities, int high) {
+                                 List<Map<String, Object>> categories, List<Map<String, Object>> groups,
+                                 int high, boolean all) {
         StringBuilder top = new StringBuilder();
         for (int i = 0; i < Math.min(3, categories.size()); i++) {
             if (i > 0) top.append(", ");
@@ -246,15 +257,50 @@ public class SummaryService {
 
         StringBuilder s = new StringBuilder();
         s.append(label).append(" has ").append(incidents).append(incidents == 1 ? " incident" : " incidents")
-            .append(" in the last ").append(days).append(" days (from ").append(reports)
-            .append(reports == 1 ? " report" : " reports").append("): ").append(top).append(".");
-        if (!localities.isEmpty()) {
-            s.append(" Most reports come from ").append(localities.get(0).get("name")).append(".");
+            .append(" (from ").append(reports).append(reports == 1 ? " report" : " reports").append("): ")
+            .append(top).append(".");
+        if (!groups.isEmpty()) {
+            s.append(all ? " Most reports come from " : " Most reports come from the ")
+                .append(groups.get(0).get("name")).append(all ? "." : " area.");
         }
         if (high > 0) {
             s.append(" ").append(high).append(high == 1 ? " is" : " are").append(" rated high priority.");
         }
         return s.toString();
+    }
+
+    // "...Hyderabad, Quthbullapur mandal, Medchal-Malkajgiri, Telangana, 500055, India" -> "Telangana"
+    static String stateOf(String area) {
+        if (area == null) return "";
+        List<String> parts = new ArrayList<>();
+        for (String p : area.split(",")) {
+            String t = p.trim();
+            if (!t.isEmpty()) parts.add(t);
+        }
+        if (!parts.isEmpty() && parts.get(parts.size() - 1).equalsIgnoreCase("India")) parts.remove(parts.size() - 1);
+        if (!parts.isEmpty() && parts.get(parts.size() - 1).matches("\\d{5,6}")) parts.remove(parts.size() - 1);
+        return parts.isEmpty() ? "" : parts.get(parts.size() - 1);
+    }
+
+    private static String mostCommonState(List<Post> posts) {
+        Map<String, Integer> count = new HashMap<>();
+        for (Post p : posts) {
+            String s = stateOf(p.getArea());
+            if (!s.isEmpty()) count.merge(s, 1, Integer::sum);
+        }
+        String best = "";
+        int max = 0;
+        for (Map.Entry<String, Integer> e : count.entrySet()) {
+            if (e.getValue() > max) {
+                max = e.getValue();
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
+    private static String nonEmpty(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     private static String locality(String area) {

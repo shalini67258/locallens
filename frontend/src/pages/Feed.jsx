@@ -12,9 +12,11 @@ import {
   addComment
 } from '../services/postService';
 import { getUser, isLoggedIn } from '../services/authService';
+import { getLiveCity } from '../services/locationService';
 import EvidenceImage from '../components/EvidenceImage';
 import ShareButton from '../components/ShareButton';
 import FlagButton from '../components/FlagButton';
+import MemberProfileModal from '../components/MemberProfileModal';
 import jsPDF from 'jspdf';
 
 const when = (d) =>
@@ -25,9 +27,16 @@ function Feed() {
 
   const currentUserEmail = getUser()?.email;
 
-  // "last visit" is remembered per user. useRef keeps the value fixed for this whole visit.
-  const lastSeenKey = `locallens_last_seen_${currentUserEmail}`;
-  const lastSeenRef = useRef(isLoggedIn() ? localStorage.getItem(lastSeenKey) : null);
+  // is this card one of MY reports? (the server keeps only my own email in the list)
+  const isMine = (post) =>
+    isLoggedIn() &&
+    !!currentUserEmail &&
+    Array.isArray(post.reportedBy) &&
+    post.reportedBy.some((e) => typeof e === 'string' && e.toLowerCase() === currentUserEmail.toLowerCase());
+
+  // "last visit" is remembered per user (or per browser for guests). useRef keeps the value fixed for this whole visit.
+  const lastSeenKey = `locallens_last_seen_${currentUserEmail || 'guest'}`;
+  const lastSeenRef = useRef(localStorage.getItem(lastSeenKey));
   const firstVisit = !lastSeenRef.current;
 
   const [posts, setPosts] = useState([]);
@@ -44,10 +53,13 @@ function Feed() {
   const [newComment, setNewComment] = useState('');
   const [myPostsOnly, setMyPostsOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(10);
+  const [profileId, setProfileId] = useState(null);   // which member's profile is open
 
-  // area features
-  const [userCity, setUserCity] = useState(() => (getUser()?.city || '').trim());
-  const [myCityOnly, setMyCityOnly] = useState(() => isLoggedIn() && !!(getUser()?.city || '').trim());
+  // the city to show first: your LIVE city when location is on (works without login), else your saved city
+  const startCity = getLiveCity() || (isLoggedIn() ? (getUser()?.city || '').trim() : '');
+  const [userCity, setUserCity] = useState(() => startCity);
+  const [myCityOnly, setMyCityOnly] = useState(() => startCity !== '');
+  const [usingLive] = useState(() => !!getLiveCity());
   const [alerts, setAlerts] = useState(null);
   const [alertsDismissed, setAlertsDismissed] = useState(false);
 
@@ -109,22 +121,23 @@ function Feed() {
     }
   };
 
-  // Get the saved city from the database, then load "new reports since your last visit"
+  // Decide the city, then load "new reports since your last visit" for it
   const initArea = async () => {
-    if (!isLoggedIn()) return;
+    const live = getLiveCity();
+    let city = live || (isLoggedIn() ? (getUser()?.city || '').trim() : '');
+    const hadCityAtStart = city !== '';
 
-    const hadCityAtStart = !!(getUser()?.city || '').trim();
-    let city = (getUser()?.city || '').trim();
-
-    // The database is the source of truth (login does not return the city)
-    try {
-      const me = await fetchMyProfile();
-      if (me && me.city && me.city.trim()) {
-        city = me.city.trim();
-        localStorage.setItem('locallens_user', JSON.stringify({ ...getUser(), city }));
+    // no live location: the saved city in the database is the source of truth
+    if (!live && isLoggedIn()) {
+      try {
+        const me = await fetchMyProfile();
+        if (me && me.city && me.city.trim()) {
+          city = me.city.trim();
+          localStorage.setItem('locallens_user', JSON.stringify({ ...getUser(), city }));
+        }
+      } catch (error) {
+        console.error('Could not sync city:', error);
       }
-    } catch (error) {
-      console.error('Could not sync city:', error);
     }
 
     if (!city) return;
@@ -243,7 +256,7 @@ function Feed() {
   };
 
   // ---------- area filtering ----------
-  // "hyd" or "Hyderabad" both match "Kukatpally, Hyderabad, Telangana, India"
+  // "Hyderabad" matches "Jagathgiri Gutta, ..., Hyderabad, ..., Telangana, 500055, India"
   const cityKey = userCity.toLowerCase();
   const inUserCity = (post) => cityKey !== '' && post.area.toLowerCase().includes(cityKey);
   const cityFilterActive = myCityOnly && cityKey !== '';
@@ -258,11 +271,11 @@ function Feed() {
     const categoryMatch = selectedCategory === "All" ||
       post.category === selectedCategory.replace(/[^a-zA-Z\s]/g, '').trim();
     const emergencyMatch = !emergencyMode || post.category === "Emergency";
-    const myPostsMatch = !myPostsOnly || post.reportedBy?.includes(currentUserEmail);
+    const myPostsMatch = !myPostsOnly || isMine(post);
     return cityMatch && areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
   });
 
-  // reports from the user's own city come first (stable sort keeps newest-first inside each group)
+  // reports from your own city come first (stable sort keeps newest-first inside each group)
   const filteredPosts = [...matchedPosts].sort(
     (a, b) => Number(inUserCity(b)) - Number(inUserCity(a))
   );
@@ -310,6 +323,9 @@ function Feed() {
 
       <div className="fixed top-[-120px] left-[-120px] w-[400px] h-[400px] bg-cyan-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
       <div className="fixed bottom-[-120px] right-[-120px] w-[400px] h-[400px] bg-purple-500/20 blur-[120px] rounded-full animate-pulse pointer-events-none"></div>
+
+      {/* A MEMBER'S PUBLIC PROFILE */}
+      {profileId && <MemberProfileModal memberId={profileId} onClose={() => setProfileId(null)} />}
 
       {/* LANGUAGE POPUP */}
       {showLanguages && (
@@ -375,7 +391,7 @@ function Feed() {
               🌐 {selectedLang.native}
             </button>
 
-            {/* city switch: only for logged-in users who have a city */}
+            {/* city switch: your live city (or saved city) versus every area */}
             {userCity && (
               <button
                 onClick={() => { setMyCityOnly(!myCityOnly); setSelectedArea('All'); }}
@@ -386,7 +402,7 @@ function Feed() {
                     : 'bg-white/10 text-gray-300 hover:bg-white/20'
                 }`}
               >
-                {myCityOnly ? `📍 ${userCity} only` : '🌍 All areas'}
+                {myCityOnly ? `📍 ${userCity}${usingLive ? ' · live' : ''} only` : '🌍 All areas'}
               </button>
             )}
 
@@ -466,11 +482,11 @@ function Feed() {
           </div>
         )}
 
-        {/* logged in but no city saved yet */}
+        {/* no live location and no saved city */}
         {isLoggedIn() && !userCity && (
           <div className="rounded-2xl p-4 mb-4 border border-yellow-500/30 bg-yellow-500/10 flex items-center justify-between gap-3">
             <p className="text-yellow-300 text-sm">
-              📍 Set your city in your profile to get alerts and updates for your area.
+              📍 Allow your location (bottom left) or set your city in your profile, to see your own area first.
             </p>
             <button
               onClick={() => navigate('/profile')}
@@ -610,9 +626,9 @@ function Feed() {
 
         {/* POST CARDS */}
         {!loading && filteredPosts.slice(0, visibleCount).map(post => {
-          const isReporter = isLoggedIn() && post.reportedBy?.includes(currentUserEmail);
+          const isReporter = isMine(post);
           const verdictStyle = getVerdictStyle(post);
-          const alreadyCommented = commentsData[post.id]?.comments?.some(c => c.commentedBy === currentUserEmail);
+          const alreadyCommented = commentsData[post.id]?.comments?.some(c => c.mine);
 
           return (
             <div
@@ -712,7 +728,17 @@ function Feed() {
                         {(post.reporterInfo || []).map((r, i) => (
                           <span key={i}>
                             {i > 0 && ', '}
-                            <span className="text-gray-300">{r.name}</span>
+                            {r.memberId ? (
+                              <button
+                                onClick={() => setProfileId(r.memberId)}
+                                title="See this member's profile"
+                                className="text-cyan-300 hover:text-cyan-200 underline decoration-dotted"
+                              >
+                                {r.name}
+                              </button>
+                            ) : (
+                              <span className="text-gray-300">{r.name}</span>
+                            )}
                             {r.badge && <span title={r.badge}> {r.badge.split(' ')[0]}</span>}
                             {r.badges && r.badges.length > 0 && <span> {r.badges.join('')}</span>}
                           </span>
@@ -733,7 +759,7 @@ function Feed() {
 
                       {post.reportCount > 1 && (
                         <p className="text-orange-400 font-semibold mt-1">
-                          🔁 {post.reportCount} separate reports merged into this card. Only the first report earns rewards.
+                          🔁 {post.reportCount} members reported this incident. Their reports are merged into this one card, and only the first report earns rewards.
                         </p>
                       )}
 
@@ -829,7 +855,7 @@ function Feed() {
                       <div key={c.id} className="bg-white/5 rounded-xl p-3">
                         <p className="text-white text-sm">{c.text}</p>
                         <div className="flex items-center gap-2 mt-1">
-                          <span className="text-gray-500 text-xs">👤 {c.commentedBy}</span>
+                          <span className="text-gray-500 text-xs">👤 {c.mine ? 'You' : 'Member'}</span>
                           <span className={`text-xs px-2 py-0.5 rounded-full ${
                             c.aiVerdict === 'Supports' ? 'bg-green-500/20 text-green-400'
                             : c.aiVerdict === 'Disputes' ? 'bg-red-500/20 text-red-400'

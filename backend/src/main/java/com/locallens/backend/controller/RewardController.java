@@ -1,5 +1,6 @@
 package com.locallens.backend.controller;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,13 +9,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.locallens.backend.model.User;
+import com.locallens.backend.repository.UserRepository;
 import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.HotReportService;
+import com.locallens.backend.service.MemberId;
 import com.locallens.backend.service.RewardService;
 
 @RestController
@@ -27,6 +32,9 @@ public class RewardController {
 
     @Autowired
     private HotReportService hotReportService;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Autowired
     private JwtUtil jwtUtil;
@@ -72,6 +80,56 @@ public class RewardController {
     @GetMapping("/hot")
     public ResponseEntity<List<Map<String, Object>>> hot(@RequestParam(required = false) String city) {
         return ResponseEntity.ok(hotReportService.hot(city));
+    }
+
+    // A member's PUBLIC profile (opened by clicking a reporter's name). No email, no city, no private details.
+    @GetMapping("/member/{memberId}")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<Map<String, Object>> member(@PathVariable String memberId) {
+        for (User u : userRepository.findAll()) {
+            if (u.getEmail() == null || !MemberId.of(u.getEmail()).equals(memberId)) continue;
+
+            Map<String, Object> stats = rewardService.myStats(u.getEmail());
+            Map<String, Object> summary = (Map<String, Object>) stats.get("summary");
+            List<Map<String, Object>> achievements = (List<Map<String, Object>>) stats.get("achievements");
+
+            List<Map<String, Object>> earned = new ArrayList<>();
+            for (Map<String, Object> a : achievements) {
+                if (Boolean.TRUE.equals(a.get("earned"))) {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("emoji", a.get("emoji"));
+                    m.put("name", a.get("name"));
+                    m.put("description", a.get("description"));
+                    earned.add(m);
+                }
+            }
+
+            int trusted = num(summary.get("trustedReports"));
+            int rejected = num(summary.get("rejectedReports"));
+
+            Map<String, Object> profile = new HashMap<>();
+            profile.put("name", shortName(u.getName()));
+            profile.put("level", stats.get("badge"));
+            profile.put("rank", stats.get("rank"));
+            profile.put("totalMembers", stats.get("totalUsers"));
+            profile.put("reports", stats.get("totalPosts"));
+            profile.put("trustedReports", trusted);
+            profile.put("waitingReports", summary.get("waitingReports"));
+            profile.put("correctVotes", summary.get("correctVotes"));
+            profile.put("comments", summary.get("commentsMade"));
+            profile.put("accuracy", trusted + rejected == 0 ? null : Math.round(100.0 * trusted / (trusted + rejected)));
+            profile.put("achievements", earned);
+            profile.put("totalAchievements", stats.get("totalAchievements"));
+            return ResponseEntity.ok(profile);
+        }
+
+        Map<String, Object> error = new HashMap<>();
+        error.put("error", "This member's profile is not available");
+        return ResponseEntity.status(404).body(error);
+    }
+
+    private int num(Object o) {
+        return o instanceof Number n ? n.intValue() : 0;
     }
 
     // "Shalini Aligeti" -> "Shalini A."
