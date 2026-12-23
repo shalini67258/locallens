@@ -41,13 +41,11 @@ function Login() {
   const [info, setInfo] = useState('');
   const [cooldown, setCooldown] = useState(0);
 
-  // already logged in: go to the home page
   useEffect(() => {
     if (isLoggedIn()) navigate('/', { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // countdown for "send the code again"
   useEffect(() => {
     if (cooldown <= 0) return undefined;
     const timer = setTimeout(() => setCooldown(cooldown - 1), 1000);
@@ -76,7 +74,18 @@ function Login() {
   const doLogin = (e) => {
     e.preventDefault();
     run(async () => {
-      await login(email, password);
+      try {
+        await login(email, password);
+      } catch (err) {
+        // the email was never verified: continue with the code instead of showing a dead end
+        if (err.status === 403) {
+          setCode('');
+          setMode('verify');
+          setInfo(err.message);
+          return;
+        }
+        throw err;
+      }
       navigate('/', { replace: true });
     });
   };
@@ -159,7 +168,6 @@ function Login() {
           </p>
         )}
 
-        {/* LOGIN */}
         {mode === 'login' && (
           <form onSubmit={doLogin} className="space-y-4">
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" required className={inputClass} />
@@ -178,13 +186,12 @@ function Login() {
           </form>
         )}
 
-        {/* SIGN UP */}
         {mode === 'register' && (
           <form onSubmit={doRegister} className="space-y-4">
             <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" autoComplete="name" required className={inputClass} />
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your real email (we send a code to it)" autoComplete="email" required className={inputClass} />
             <input type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password (8+ characters, letters and numbers)" autoComplete="new-password" required className={inputClass} />
-            <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Your city (optional), for example Hyderabad" className={inputClass} />
+            <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Your city, for example Hyderabad" required className={inputClass} />
             <label className="text-gray-400 text-xs flex items-center gap-2">
               <input type="checkbox" checked={show} onChange={() => setShow(!show)} /> Show password
             </label>
@@ -196,7 +203,6 @@ function Login() {
           </form>
         )}
 
-        {/* ENTER THE SIGN-UP CODE */}
         {mode === 'verify' && (
           <form onSubmit={doVerify} className="space-y-4">
             <p className="text-gray-300 text-sm text-center">
@@ -213,7 +219,6 @@ function Login() {
           </form>
         )}
 
-        {/* FORGOT PASSWORD: ask for the code */}
         {mode === 'forgot' && (
           <form onSubmit={doForgot} className="space-y-4">
             <p className="text-gray-300 text-sm text-center">Enter your email and we will send you a 6-digit code.</p>
@@ -225,7 +230,6 @@ function Login() {
           </form>
         )}
 
-        {/* FORGOT PASSWORD: code + new password */}
         {mode === 'reset' && (
           <form onSubmit={doReset} className="space-y-4">
             <input type="text" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="6-digit code" autoComplete="one-time-code" required className={inputClass + ' text-center text-2xl tracking-[0.5em]'} />

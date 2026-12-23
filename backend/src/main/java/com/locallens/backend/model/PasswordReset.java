@@ -6,11 +6,13 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 // a forgot-password request waiting for the emailed code
 @Entity
-@Data
+@Getter
+@Setter
 @Table(name = "password_resets")
 public class PasswordReset {
 
@@ -28,4 +30,10 @@ public class PasswordReset {
 
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
+
+    @Column(name = "send_count")
+    private Integer sendCount = 0;
+
+    @Column(name = "window_started_at")
+    private LocalDateTime windowStartedAt;
 }

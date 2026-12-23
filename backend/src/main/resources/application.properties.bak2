@@ -1,0 +1,22 @@
+server.port=8080
+
+spring.datasource.url=jdbc:postgresql://localhost:5432/locallens_new
+spring.datasource.username=postgres
+spring.datasource.password=shalini
+spring.datasource.driver-class-name=org.postgresql.Driver
+
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+
+groq.api.key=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
+spring.mail.host=smtp.gmail.com
+spring.mail.port=587
+spring.mail.username=aligetishalini222@gmail.com
+spring.mail.password=gbekfuxdhbvozkwv
+spring.mail.properties.mail.smtp.auth=true
+spring.mail.properties.mail.smtp.starttls.enable=true
+spring.servlet.multipart.max-file-size=10MB
+spring.servlet.multipart.max-request-size=10MB
+# added for email verification
+app.mail.from=${MAIL_FROM:}
+app.auth.mx-check=true

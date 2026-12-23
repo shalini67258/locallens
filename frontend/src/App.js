@@ -4,6 +4,7 @@ import Feed from './pages/Feed';
 import PostCreate from './pages/PostCreate';
 import Login from './pages/Login';
 import Profile from './pages/Profile';
+import MemberProfile from './pages/MemberProfile';
 import EditPost from './pages/EditPost';
 import Trends from './pages/Trends';
 import Dashboard from './pages/Dashboard';
@@ -21,6 +22,7 @@ function App() {
         <Route path="/post" element={<PostCreate />} />
         <Route path="/login" element={<Login />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/member/:memberId" element={<MemberProfile />} />
         <Route path="/edit/:id" element={<EditPost />} />
         <Route path="/trends" element={<Trends />} />
         <Route path="/dashboard" element={<Dashboard />} />

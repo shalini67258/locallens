@@ -10,7 +10,11 @@ const post = async (path, body) => {
   try {
     data = await res.json();
   } catch (e) {}
-  if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+  if (!res.ok) {
+    const error = new Error(data.error || 'Something went wrong. Please try again.');
+    error.status = res.status;
+    throw error;
+  }
   return data;
 };
 
@@ -22,7 +26,6 @@ export const saveSession = (data) => {
   );
 };
 
-// sign up: step 1 (email a code), step 2 (check the code), resend
 export const startRegister = (name, email, password, city) =>
   post('/register/start', { name, email, password, city });
 
@@ -40,8 +43,8 @@ export const login = async (email, password) => {
   return data;
 };
 
-// forgot password
 export const startForgot = (email) => post('/forgot/start', { email });
+
 export const resetPassword = (email, code, newPassword) =>
   post('/forgot/reset', { email, code, newPassword });
 
@@ -57,7 +60,16 @@ export const getUser = () => {
 
 export const isLoggedIn = () => !!localStorage.getItem('locallens_token');
 
+// logs out in the browser at once, and tells the server to stop accepting this token
 export const logout = () => {
+  const token = localStorage.getItem('locallens_token');
   localStorage.removeItem('locallens_token');
   localStorage.removeItem('locallens_user');
+  if (token) {
+    fetch(`${BASE}/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      keepalive: true,
+    }).catch(() => {});
+  }
 };

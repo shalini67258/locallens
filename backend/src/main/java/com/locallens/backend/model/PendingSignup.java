@@ -6,11 +6,13 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
-// a sign-up that is waiting for the emailed code; the real account is created only after the code is right
+// a sign-up waiting for the emailed code. No toString on purpose: hashes must never reach a log.
 @Entity
-@Data
+@Getter
+@Setter
 @Table(name = "pending_signups")
 public class PendingSignup {
 
@@ -36,4 +38,10 @@ public class PendingSignup {
 
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
+
+    @Column(name = "send_count")
+    private Integer sendCount = 0;
+
+    @Column(name = "window_started_at")
+    private LocalDateTime windowStartedAt;
 }

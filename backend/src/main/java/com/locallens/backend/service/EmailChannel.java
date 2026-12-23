@@ -16,30 +16,39 @@ public class EmailChannel implements NotificationChannel {
     @Autowired
     private JavaMailSender mailSender;
 
+    // MAIL_FROM = a sender address verified with your email provider (empty = use the login address)
+    @Value("${app.mail.from:}")
+    private String configuredFrom;
+
     @Value("${spring.mail.username:}")
-    private String from;
+    private String username;
 
     @Override
     public String name() {
         return "email";
     }
 
+    private String from() {
+        return configuredFrom != null && !configuredFrom.isBlank() ? configuredFrom : username;
+    }
+
+    // never logs the message text (it may contain a code); only whether it worked
     @Override
     public boolean send(String recipient, String subject, String body) {
-        if (from == null || from.isBlank()) {
-            log.warn("EMAIL not sent: MAIL_USERNAME / EMAIL_PASSWORD are not configured");
+        if (from() == null || from().isBlank()) {
+            log.warn("EMAIL not sent: MAIL_USERNAME / MAIL_FROM are not configured");
             return false;
         }
         try {
             SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(from);
+            message.setFrom(from());
             message.setTo(recipient);
             message.setSubject(subject);
             message.setText(body);
             mailSender.send(message);
             return true;
         } catch (Exception e) {
-            log.warn("EMAIL to {} failed: {}", recipient, e.getMessage());
+            log.warn("EMAIL could not be sent ({})", e.getClass().getSimpleName());
             return false;
         }
     }
