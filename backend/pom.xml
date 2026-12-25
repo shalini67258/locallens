@@ -120,6 +120,7 @@
 
     <!-- Build Configuration -->
     <build>
+        <directory>${user.home}/locallens-build/backend</directory>
         <plugins>
 
             <!-- Spring Boot Maven Plugin -->

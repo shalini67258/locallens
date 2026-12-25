@@ -3,11 +3,14 @@ package com.locallens.backend.controller;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -32,8 +35,10 @@ import com.locallens.backend.security.JwtUtil;
 import com.locallens.backend.service.AiService;
 import com.locallens.backend.service.MemberId;
 import com.locallens.backend.service.ModerationService;
+import com.locallens.backend.service.PostRules;
 import com.locallens.backend.service.PostService;
 import com.locallens.backend.service.RewardService;
+import com.locallens.backend.service.VoteService;
 
 @RestController
 @RequestMapping("/api/posts")
@@ -64,6 +69,9 @@ public class PostController {
     @Autowired
     private PostRepository postRepository;
 
+    @Autowired
+    private VoteService voteService;
+
     // ============================================================
     // READ  (other members' email addresses are never sent)
     // ============================================================
@@ -75,7 +83,8 @@ public class PostController {
         return ResponseEntity.ok(maskPosts(postService.getAllPosts(), getEmailOrNull(authHeader)));
     }
 
-    // Feed: similar reports of the same incident are grouped into one card
+    // Feed: similar reports of the same incident are grouped into one card.
+    // Each card also says what YOU voted ("myVote" = confirm, deny or null, and "myUpvote").
     @GetMapping("/merged")
     public ResponseEntity<List<Map<String, Object>>> getMergedPosts(
         @RequestHeader(value = "Authorization", required = false) String authHeader
@@ -87,7 +96,21 @@ public class PostController {
         cards = rewardService.withReporterInfo(cards);   // names and badges
         cards = moderationService.withFlagInfo(cards);   // flag counts and "under review"
 
-        for (Map<String, Object> card : cards) hideOtherMembers(card, me);
+        Map<Long, String> myVerdict = new HashMap<>();
+        Set<Long> myUpvotes = new HashSet<>();
+        if (me != null) {
+            for (PostVerification v : verificationRepository.findByUserEmail(me)) {
+                if ("upvote".equals(v.getAction())) myUpvotes.add(v.getPostId());
+                else myVerdict.put(v.getPostId(), v.getAction());
+            }
+        }
+
+        for (Map<String, Object> card : cards) {
+            hideOtherMembers(card, me);
+            Object id = card.get("id");
+            card.put("myVote", id instanceof Long a ? myVerdict.get(a) : null);
+            card.put("myUpvote", id instanceof Long b && myUpvotes.contains(b));
+        }
         return ResponseEntity.ok(cards);
     }
 
@@ -232,6 +255,16 @@ public class PostController {
         @RequestBody Post post,
         @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
+        Map<String, String> error = new HashMap<>();
+        String problem = checkReport(post);
+        if (problem != null) {
+            error.put("error", problem);
+            return ResponseEntity.status(400).body(error);
+        }
+        post.setContent(post.getContent().trim());
+        post.setArea(post.getArea().trim());
+        post.setCategory(post.getCategory().trim());
+
         String email = getEmailOrNull(authHeader);
         post.setPostedBy(email != null ? email : "anonymous");
 
@@ -241,12 +274,12 @@ public class PostController {
             saved.setSimilarCount(Math.max(0, group.size() - 1));
             return ResponseEntity.ok(saved);
         } catch (ResponseStatusException e) {
-            Map<String, String> error = new HashMap<>();
             error.put("error", e.getReason() == null ? "Could not create the report" : e.getReason());
             return ResponseEntity.status(e.getStatusCode()).body(error);
         }
     }
 
+    // Only the real author may edit, and only until neighbours have voted or commented on the incident.
     @PutMapping("/{id}")
     public ResponseEntity<?> editPost(
         @PathVariable Long id,
@@ -254,11 +287,49 @@ public class PostController {
         @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
         Map<String, String> error = new HashMap<>();
+
         String email = getEmailOrNull(authHeader);
         if (email == null) {
-            error.put("error", "Login required");
+            error.put("error", "Please login to edit a report");
+            return ResponseEntity.status(401).body(error);
+        }
+
+        Post existing = postRepository.findById(id).orElse(null);
+        if (existing == null) {
+            error.put("error", "Report not found");
+            return ResponseEntity.status(404).body(error);
+        }
+        if (!PostRules.isOwner(existing.getPostedBy(), email)) {
+            error.put("error", "Only the author can edit this report");
             return ResponseEntity.status(403).body(error);
         }
+
+        // has anyone in this incident responded yet?
+        int confirmed = 0;
+        int denied = 0;
+        int upvotes = 0;
+        int comments = 0;
+        for (Post p : postService.findGroup(existing)) {
+            confirmed += p.getConfirmedCount();
+            denied += p.getDeniedCount();
+            upvotes += p.getUpvotes() == null ? 0 : p.getUpvotes();
+            comments += commentRepository.findByPostIdOrderByCreatedAtAsc(p.getId()).size();
+        }
+        String blocked = PostRules.editBlockReason(confirmed, denied, upvotes, comments);
+        if (blocked != null) {
+            error.put("error", blocked);
+            return ResponseEntity.status(409).body(error);
+        }
+
+        String problem = checkReport(updatedPost);
+        if (problem != null) {
+            error.put("error", problem);
+            return ResponseEntity.status(400).body(error);
+        }
+        updatedPost.setContent(updatedPost.getContent().trim());
+        updatedPost.setArea(updatedPost.getArea().trim());
+        updatedPost.setCategory(updatedPost.getCategory().trim());
+
         try {
             return ResponseEntity.ok(postService.editPost(id, updatedPost, email));
         } catch (Exception e) {
@@ -291,9 +362,9 @@ public class PostController {
         // a merged card can hold several people's reports; you may only remove your own
         List<Post> mine = new ArrayList<>();
         for (Post p : postService.findGroup(post)) {
-            if (email.equals(p.getPostedBy())) mine.add(p);
+            if (PostRules.isOwner(p.getPostedBy(), email)) mine.add(p);
         }
-        if (email.equals(post.getPostedBy()) && mine.stream().noneMatch(p -> p.getId().equals(post.getId()))) {
+        if (PostRules.isOwner(post.getPostedBy(), email) && mine.stream().noneMatch(p -> p.getId().equals(post.getId()))) {
             mine.add(post);
         }
         if (mine.isEmpty()) {
@@ -312,7 +383,9 @@ public class PostController {
     }
 
     // ============================================================
-    // VOTING: login required, one vote per user
+    // VOTING: login required; one vote per member (also enforced by the database)
+    //   confirm / deny: the same button again takes your vote back, the other button switches it,
+    //   until the community has decided the report. upvote: click again to remove it.
     // ============================================================
 
     @PutMapping("/{id}/upvote")
@@ -348,47 +421,28 @@ public class PostController {
             return ResponseEntity.status(401).body(error);
         }
 
-        Post post = postRepository.findById(id).orElse(null);
-        if (post == null) {
-            error.put("error", "Post not found");
-            return ResponseEntity.status(404).body(error);
+        try {
+            return ResponseEntity.ok(voteService.cast(id, email, action).post());
+        } catch (ResponseStatusException e) {
+            error.put("error", e.getReason() == null ? "Could not record your vote" : e.getReason());
+            return ResponseEntity.status(e.getStatusCode()).body(error);
+        } catch (DataIntegrityViolationException e) {
+            error.put("error", "Your vote was already recorded.");
+            return ResponseEntity.status(409).body(error);
         }
-
-        // Anyone who reported this incident (even in different words) can't verify it
-        if (email.equals(post.getPostedBy()) || postService.getGroupReporters(post).contains(email)) {
-            error.put("error", "You reported this - other people verify it");
-            return ResponseEntity.status(400).body(error);
-        }
-
-        if ("upvote".equals(action)) {
-            if (verificationRepository.existsByPostIdAndUserEmailAndAction(id, email, "upvote")) {
-                error.put("error", "You already upvoted this report");
-                return ResponseEntity.status(400).body(error);
-            }
-            post.setUpvotes(post.getUpvotes() + 1);
-        } else {
-            // Confirm and Deny are ONE choice per user
-            if (verificationRepository.existsByPostIdAndUserEmailAndActionIn(id, email, List.of("confirm", "deny"))) {
-                error.put("error", "You already voted on this report");
-                return ResponseEntity.status(400).body(error);
-            }
-            if ("confirm".equals(action)) post.setConfirmedCount(post.getConfirmedCount() + 1);
-            else post.setDeniedCount(post.getDeniedCount() + 1);
-        }
-        postRepository.save(post);
-
-        PostVerification v = new PostVerification();
-        v.setPostId(id);
-        v.setUserEmail(email);
-        v.setAction(action);
-        verificationRepository.save(v);
-
-        return ResponseEntity.ok(post);
     }
 
     // ============================================================
-    // PRIVACY HELPERS
+    // HELPERS
     // ============================================================
+
+    // content 10-500 characters, a location, and a category (unknown categories are allowed but get the plain style)
+    private String checkReport(Post p) {
+        if (p == null) return "The report is empty.";
+        String category = p.getCategory() == null ? "" : p.getCategory().trim();
+        if (category.isEmpty()) return "Choose a category.";
+        return PostRules.validate(p.getContent(), PostRules.CATEGORIES.contains(category) ? category : "General", p.getArea());
+    }
 
     // other members' emails become "member"; your own email stays so the app knows which reports are yours
     private List<Post> maskPosts(List<Post> posts, String me) {
