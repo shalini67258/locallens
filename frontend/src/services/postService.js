@@ -1,4 +1,3 @@
-import { getLiveCity } from './locationService';
 
 export const SERVER_URL = 'http://localhost:8080';
 const BASE_URL = `${SERVER_URL}/api`;
@@ -147,15 +146,13 @@ export const getAreaAlerts = async (city, since) => {
   return handle(response, 'Could not load alerts');
 };
 
-// The user's profile. While live location is on, "city" is the city you are in RIGHT NOW,
-// and "savedCity" is the city saved in your profile. The feed and the home page use "city".
+// The user's profile. "city" is the HOME location saved in your profile (it never changes when you travel).
+// Your live location is kept separately (see locationService).
 // This never logs you out: if it fails, the pages simply carry on without it.
 export const fetchMyProfile = async () => {
   const response = await fetch(`${BASE_URL}/user/me`, { headers: authHeader() });
   const me = await handle(response, 'Could not load profile');
-
-  const live = getLiveCity();
-  return live ? { ...me, savedCity: me.city, city: live, usingLiveLocation: true } : me;
+  return me;
 };
 
 // Save the city permanently in the database

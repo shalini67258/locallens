@@ -13,6 +13,7 @@ import AchievementsPanel from '../components/AchievementsPanel';
 import AlertSettings from '../components/AlertSettings';
 import ModerationPanel from '../components/ModerationPanel';
 import EvaluationPanel from '../components/EvaluationPanel';
+import LocationPicker from '../components/LocationPicker';
 
 const TONE_TEXT = {
   grey: 'text-gray-300',
@@ -238,13 +239,7 @@ function Profile() {
           <div className="mt-5 pt-4 border-t border-white/10">
             {editingCity ? (
               <div className="flex gap-2 flex-wrap">
-                <input
-                  type="text"
-                  value={cityInput}
-                  onChange={(e) => setCityInput(e.target.value)}
-                  placeholder="Your city"
-                  className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
-                />
+                <div className="flex-1 min-w-[220px]"><LocationPicker initialText={cityInput} placeholder="Search your home city" onSelect={(place) => setCityInput(place.city)} /></div>
                 <button onClick={saveCity} className="text-cyan-400 text-sm font-bold">Save</button>
                 <button onClick={() => setEditingCity(false)} className="text-gray-400 text-sm">Cancel</button>
               </div>

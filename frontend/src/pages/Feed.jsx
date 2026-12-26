@@ -55,11 +55,15 @@ function Feed() {
   const [visibleCount, setVisibleCount] = useState(10);
   const [profileId, setProfileId] = useState(null);   // which member's profile is open
 
-  // the city to show first: your LIVE city when location is on (works without login), else your saved city
-  const startCity = getLiveCity() || (isLoggedIn() ? (getUser()?.city || '').trim() : '');
-  const [userCity, setUserCity] = useState(() => startCity);
-  const [myCityOnly, setMyCityOnly] = useState(() => startCity !== '');
-  const [usingLive] = useState(() => !!getLiveCity());
+  // TWO separate places: your HOME city (saved in your profile) and your LIVE city (this device, right now).
+  // The scope switch chooses what the feed shows: 'home', 'live' or 'all'.
+  const liveCity = getLiveCity();
+  const [homeCity, setHomeCity] = useState(() => (isLoggedIn() ? (getUser()?.city || '').trim() : ''));
+  const [scope, setScope] = useState(() =>
+    liveCity ? 'live' : (isLoggedIn() && (getUser()?.city || '').trim() ? 'home' : 'all')
+  );
+  const userCity = scope === 'live' ? liveCity : scope === 'home' ? homeCity : '';
+  const myCityOnly = scope !== 'all';
   const [alerts, setAlerts] = useState(null);
   const [alertsDismissed, setAlertsDismissed] = useState(false);
 
@@ -121,29 +125,27 @@ function Feed() {
     }
   };
 
-  // Decide the city, then load "new reports since your last visit" for it
+  // Your HOME city comes from the database. Your live city is never copied into your profile.
   const initArea = async () => {
-    const live = getLiveCity();
-    let city = live || (isLoggedIn() ? (getUser()?.city || '').trim() : '');
-    const hadCityAtStart = city !== '';
+    let home = isLoggedIn() ? (getUser()?.city || '').trim() : '';
 
-    // no live location: the saved city in the database is the source of truth
-    if (!live && isLoggedIn()) {
+    if (isLoggedIn()) {
       try {
         const me = await fetchMyProfile();
         if (me && me.city && me.city.trim()) {
-          city = me.city.trim();
-          localStorage.setItem('locallens_user', JSON.stringify({ ...getUser(), city }));
+          home = me.city.trim();
+          localStorage.setItem('locallens_user', JSON.stringify({ ...getUser(), city: home }));
         }
       } catch (error) {
         console.error('Could not sync city:', error);
       }
     }
+    setHomeCity(home);
+    if (!getLiveCity() && home) setScope('home');
 
+    // "new reports since your last visit" for the place you are looking at first
+    const city = getLiveCity() || home;
     if (!city) return;
-    setUserCity(city);
-    if (!hadCityAtStart) setMyCityOnly(true);
-
     try {
       const data = await getAreaAlerts(city, lastSeenRef.current);
       setAlerts(data);
@@ -151,6 +153,11 @@ function Feed() {
     } catch (error) {
       console.error('Could not load alerts:', error);
     }
+  };
+
+  const pickScope = (next) => {
+    setScope(next);
+    setSelectedArea('All');
   };
 
   const handleConfirm = async (id) => {
@@ -275,7 +282,7 @@ function Feed() {
     return cityMatch && areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
   });
 
-  // reports from your own city come first (stable sort keeps newest-first inside each group)
+  // reports from the chosen place come first (stable sort keeps newest-first inside each group)
   const filteredPosts = [...matchedPosts].sort(
     (a, b) => Number(inUserCity(b)) - Number(inUserCity(a))
   );
@@ -317,6 +324,11 @@ function Feed() {
 
     doc.save('locallens-area-report.pdf');
   };
+
+  const scopeButton = (active) =>
+    `px-3 py-1.5 rounded-full font-bold text-xs transition ${
+      active ? 'bg-cyan-500 text-white' : 'text-gray-300 hover:bg-white/10'
+    }`;
 
   return (
     <div className="min-h-screen bg-[#030712] text-white">
@@ -391,20 +403,22 @@ function Feed() {
               🌐 {selectedLang.native}
             </button>
 
-            {/* city switch: your live city (or saved city) versus every area */}
-            {userCity && (
-              <button
-                onClick={() => { setMyCityOnly(!myCityOnly); setSelectedArea('All'); }}
-                title="Click to switch between your city and all areas"
-                className={`px-4 py-2 rounded-full font-bold text-sm transition ${
-                  myCityOnly
-                    ? 'bg-cyan-500 text-white'
-                    : 'bg-white/10 text-gray-300 hover:bg-white/20'
-                }`}
-              >
-                {myCityOnly ? `📍 ${userCity}${usingLive ? ' · live' : ''} only` : '🌍 All areas'}
+            {/* which place? your saved HOME city, your LIVE city, or everywhere */}
+            <div className="flex items-center rounded-full bg-white/10 p-1">
+              {homeCity && (
+                <button onClick={() => pickScope('home')} className={scopeButton(scope === 'home')} title="Your saved home city">
+                  🏠 {homeCity}
+                </button>
+              )}
+              {liveCity && (
+                <button onClick={() => pickScope('live')} className={scopeButton(scope === 'live')} title="Where you are right now">
+                  📍 {liveCity} · live
+                </button>
+              )}
+              <button onClick={() => pickScope('all')} className={scopeButton(scope === 'all')} title="Every area">
+                🌍 All
               </button>
-            )}
+            </div>
 
             <button
               onClick={() => setEmergencyMode(!emergencyMode)}
@@ -440,7 +454,7 @@ function Feed() {
 
       <div className="w-full px-6 lg:px-16 py-6">
 
-        {/* NEW REPORTS IN YOUR CITY (real count since your last visit) */}
+        {/* NEW REPORTS (real count since your last visit) */}
         {alerts && !alertsDismissed && (
           <div className={`rounded-2xl p-4 mb-4 border ${
             alerts.newCount > 0 ? 'bg-cyan-500/10 border-cyan-500/30' : 'bg-white/5 border-white/10'
@@ -482,11 +496,11 @@ function Feed() {
           </div>
         )}
 
-        {/* no live location and no saved city */}
-        {isLoggedIn() && !userCity && (
+        {/* no home city and no live location */}
+        {isLoggedIn() && !homeCity && !liveCity && (
           <div className="rounded-2xl p-4 mb-4 border border-yellow-500/30 bg-yellow-500/10 flex items-center justify-between gap-3">
             <p className="text-yellow-300 text-sm">
-              📍 Allow your location (bottom left) or set your city in your profile, to see your own area first.
+              📍 Allow your location (bottom left) or choose a home city in your profile, to see your own area first.
             </p>
             <button
               onClick={() => navigate('/profile')}
@@ -608,7 +622,7 @@ function Feed() {
             <div className="flex gap-3 justify-center flex-wrap mt-4">
               {cityFilterActive && (
                 <button
-                  onClick={() => setMyCityOnly(false)}
+                  onClick={() => pickScope('all')}
                   className="bg-cyan-500/20 text-cyan-300 px-6 py-2 rounded-full text-sm hover:bg-cyan-500/30 transition"
                 >
                   🌍 Show all areas
@@ -671,7 +685,7 @@ function Feed() {
 
                   {inUserCity(post) && (
                     <span className="px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/20 text-cyan-300">
-                      📍 Your city
+                      {scope === 'live' ? '📍 Near you now' : '🏠 Your city'}
                     </span>
                   )}
                 </div>
