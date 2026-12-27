@@ -11,15 +11,22 @@ import {
   getLocationChoice,
   labelFor,
 } from '../services/locationService';
+import { RADIUS_OPTIONS, getRadius, nearbyBody, setRadius as saveRadius } from '../services/nearbyService';
 import SummaryView from './SummaryView';
+import ArrivalEmailToggle from './ArrivalEmailToggle';
 
-// loads one summary; each card has its own copy, so one failing never affects the other
-function useSummary(url) {
-  const [state, setState] = useState({ data: null, loading: !!url, error: '' });
+// loads one summary; each card has its own copy, so one failing never affects the other.
+// spec = null, or { url } for a normal request, or { url, body } for a POST (used for positions).
+function useSummary(spec) {
+  const [state, setState] = useState({ data: null, loading: !!spec, error: '' });
   const requestId = useRef(0);
+  const specRef = useRef(spec);
+  specRef.current = spec;
+  const key = spec ? spec.url + '|' + (spec.body ? JSON.stringify(spec.body) : '') : '';
 
   const load = useCallback(async () => {
-    if (!url) {
+    const current = specRef.current;
+    if (!current) {
       setState({ data: null, loading: false, error: '' });
       return;
     }
@@ -30,10 +37,13 @@ function useSummary(url) {
     const timer = setTimeout(() => controller.abort(), 40000);
     try {
       const token = localStorage.getItem('locallens_token');
-      const res = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        signal: controller.signal,
-      });
+      const options = { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: controller.signal };
+      if (current.body) {
+        options.method = 'POST';
+        options.headers = { ...options.headers, 'Content-Type': 'application/json' };
+        options.body = JSON.stringify(current.body);
+      }
+      const res = await fetch(current.url, options);
       const json = await res.json();
       if (id !== requestId.current) return;
       if (!res.ok) throw new Error(json.error || 'Could not load the summary');
@@ -51,7 +61,8 @@ function useSummary(url) {
     } finally {
       clearTimeout(timer);
     }
-  }, [url]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
   useEffect(() => {
     load();
@@ -151,7 +162,7 @@ function SummaryCard({ title, tag, header, state, empty, selectedLang, onTransla
 function HomeSummary({ selectedLang, onTranslate }) {
   const navigate = useNavigate();
   const loggedIn = isLoggedIn();
-  const state = useSummary(loggedIn ? `${SERVER_URL}/api/summary?mine=true` : null);
+  const state = useSummary(loggedIn ? { url: `${SERVER_URL}/api/summary?mine=true` } : null);
 
   const noCity = loggedIn && state.data && state.data.hasCity === false;
 
@@ -200,20 +211,34 @@ function HomeSummary({ selectedLang, onTranslate }) {
 // B) your LIVE location, from this device (never saved on the server)
 function LiveSummary({ selectedLang, onTranslate }) {
   const [live, setLive] = useState(getLiveLocation());
-  const [level, setLevel] = useState('area');   // 'area' | 'city'
+  const [level, setLevel] = useState('near');   // 'near' (within a radius) | 'area' | 'city'
+  const [radius, setRadius] = useState(getRadius());
 
   useEffect(() => {
     const update = () => {
       setLive(getLiveLocation());
-      setLevel('area');
+      setLevel('near');
     };
     window.addEventListener(LOCATION_EVENT, update);
     return () => window.removeEventListener(LOCATION_EVENT, update);
   }, []);
 
-  const place = live ? (level === 'area' && live.area ? live.area : live.city) : '';
-  const url = place && place.length >= 3 ? `${SERVER_URL}/api/summary?area=${encodeURIComponent(place)}` : null;
-  const state = useSummary(url);
+  const hasPoint = live && live.lat != null && live.lng != null;
+  const effective = level === 'near' && !hasPoint ? 'area' : level;
+
+  let spec = null;
+  if (live) {
+    if (effective === 'near') {
+      spec = { url: `${SERVER_URL}/api/nearby/summary`, body: nearbyBody(live, radius) };
+    } else {
+      const place = effective === 'area' && live.area ? live.area : live.city;
+      if (place && place.length >= 3) spec = { url: `${SERVER_URL}/api/summary?area=${encodeURIComponent(place)}` };
+    }
+  }
+  const state = useSummary(spec);
+
+  const pill = (active) =>
+    `px-3 py-1 rounded-full text-xs font-semibold transition ${active ? 'bg-cyan-500 text-white' : 'bg-white/10 text-gray-300 hover:bg-white/20'}`;
 
   let empty = null;
   if (!live) {
@@ -245,33 +270,67 @@ function LiveSummary({ selectedLang, onTranslate }) {
         {live.source === 'gps' && ` \u00B7 approx. ${live.lat}, ${live.lng}`}
         {' \u00B7 only you can see this'}
       </p>
-      {live.area && (
-        <div className="flex gap-2 mt-3">
-          <button
-            onClick={() => setLevel('area')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition ${level === 'area' ? 'bg-cyan-500 text-white' : 'bg-white/10 text-gray-300 hover:bg-white/20'}`}
-          >
+
+      <div className="flex flex-wrap gap-2 mt-3">
+        {hasPoint && (
+          <button onClick={() => setLevel('near')} className={pill(effective === 'near')}>
+            Within {radius} km
+          </button>
+        )}
+        {live.area && (
+          <button onClick={() => setLevel('area')} className={pill(effective === 'area')}>
             {live.area}
           </button>
-          <button
-            onClick={() => setLevel('city')}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition ${level === 'city' ? 'bg-cyan-500 text-white' : 'bg-white/10 text-gray-300 hover:bg-white/20'}`}
-          >
-            Whole {live.city}
-          </button>
+        )}
+        <button onClick={() => setLevel('city')} className={pill(effective === 'city')}>
+          Whole {live.city}
+        </button>
+      </div>
+
+      {effective === 'near' && (
+        <div className="flex flex-wrap items-center gap-2 mt-2">
+          <span className="text-gray-500 text-xs">Distance:</span>
+          {RADIUS_OPTIONS.map((km) => (
+            <button
+              key={km}
+              onClick={() => {
+                setRadius(km);
+                saveRadius(km);
+              }}
+              className={pill(radius === km)}
+            >
+              {km} km
+            </button>
+          ))}
         </div>
       )}
+
+      {live.source === 'gps' && <ArrivalEmailToggle />}
     </div>
   ) : (
     <p className="text-gray-400 text-sm">&#128205; Not using a live location right now</p>
   );
 
-  const notice =
-    live && level === 'area' && live.area && state.data && state.data.count === 0 ? (
-      <button onClick={() => setLevel('city')} className="text-cyan-400 text-sm font-semibold mt-2 hover:text-cyan-300 transition">
-        Nothing reported in {live.area} yet. Show all of {live.city} &rarr;
-      </button>
-    ) : null;
+  let notice = null;
+  if (live && state.data) {
+    if (effective === 'near' && state.data.pendingLocation > 0) {
+      notice = (
+        <p className="text-gray-500 text-xs mt-2">
+          {state.data.pendingLocation} report(s) in {live.city} are still being placed on the map, so they may not appear yet.
+        </p>
+      );
+    }
+    if (state.data.count === 0 && effective !== 'city') {
+      notice = (
+        <div className="mt-2">
+          {notice}
+          <button onClick={() => setLevel('city')} className="text-cyan-400 text-sm font-semibold hover:text-cyan-300 transition">
+            Nothing reported here yet. Show all of {live.city} &rarr;
+          </button>
+        </div>
+      );
+    }
+  }
 
   return (
     <SummaryCard

@@ -11,6 +11,7 @@ import Dashboard from './pages/Dashboard';
 import ChatBot from './components/ChatBot';
 import AppNav from './components/AppNav';
 import LocationGate from './components/LocationGate';
+import ArrivalWelcome from './components/ArrivalWelcome';
 import FlashToast from './components/FlashToast';
 
 function App() {
@@ -33,6 +34,7 @@ function App() {
 
       {/* asks for your location once, then follows you from city to city */}
       <LocationGate />
+      <ArrivalWelcome />
 
       {/* short messages such as "you are the 3rd person to report this" */}
       <FlashToast />

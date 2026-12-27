@@ -53,6 +53,16 @@ public class Post {
     @Column(name = "denied_count")
     private int deniedCount = 0;
 
+    // ---------- where the incident is (found from the place text, rounded to about 100 m) ----------
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
+    @Column(name = "geocode_attempts")
+    private Integer geocodeAttempts = 0;
+
     // ---------- photo evidence ----------
     @Column(name = "image_url", length = 500)
     private String imageUrl;

@@ -3,10 +3,13 @@ package com.locallens.backend.repository;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.locallens.backend.model.Post;
 
@@ -52,4 +55,19 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @Query("SELECT COUNT(DISTINCT p.area) FROM Post p")
     Long countDistinctAreas();
+
+    // reports that have no map position yet (and have not failed too many times)
+    @Query("SELECT p FROM Post p WHERE p.latitude IS NULL AND (p.geocodeAttempts IS NULL OR p.geocodeAttempts < :max) ORDER BY p.id")
+    List<Post> findUngeocoded(@Param("max") int max, Pageable pageable);
+
+    // these two change ONLY the map columns, so they can never overwrite a vote that arrives at the same moment
+    @Modifying
+    @Transactional
+    @Query("UPDATE Post p SET p.latitude = :lat, p.longitude = :lng WHERE p.id = :id")
+    int setPosition(@Param("id") Long id, @Param("lat") double lat, @Param("lng") double lng);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Post p SET p.geocodeAttempts = COALESCE(p.geocodeAttempts, 0) + 1 WHERE p.id = :id")
+    int countFailedAttempt(@Param("id") Long id);
 }

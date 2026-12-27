@@ -29,9 +29,17 @@ public class UserProfile {
     @Column(name = "show_full_name")
     private boolean showFullName = false;
 
+    // email me a summary when I arrive in a new city (null means "on")
+    @Column(name = "arrival_emails")
+    private Boolean arrivalEmails;
+
     @Column(name = "registered_at")
     private LocalDateTime registeredAt;
 
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+
+    public boolean wantsArrivalEmails() {
+        return arrivalEmails == null || arrivalEmails;
+    }
 }
