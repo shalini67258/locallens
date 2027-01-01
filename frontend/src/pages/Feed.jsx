@@ -54,6 +54,8 @@ function Feed() {
   const [myPostsOnly, setMyPostsOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(10);
   const [profileId, setProfileId] = useState(null);   // which member's profile is open
+  // /feed?post=123 opens ONE report (used by the links in the summaries)
+  const [focusId, setFocusId] = useState(() => new URLSearchParams(window.location.search).get('post') || '');
 
   // TWO separate places: your HOME city (saved in your profile) and your LIVE city (this device, right now).
   // The scope switch chooses what the feed shows: 'home', 'live' or 'all'.
@@ -269,7 +271,7 @@ function Feed() {
   const cityFilterActive = myCityOnly && cityKey !== '';
 
   const matchedPosts = posts.filter(post => {
-    const cityMatch = !cityFilterActive || inUserCity(post);
+    const cityMatch = focusId ? true : (!cityFilterActive || inUserCity(post));
     const areaMatch = selectedArea === "All" || post.area === selectedArea;
     const searchMatch = search === "" ||
       post.area.toLowerCase().includes(search.toLowerCase()) ||
@@ -279,7 +281,8 @@ function Feed() {
       post.category === selectedCategory.replace(/[^a-zA-Z\s]/g, '').trim();
     const emergencyMatch = !emergencyMode || post.category === "Emergency";
     const myPostsMatch = !myPostsOnly || isMine(post);
-    return cityMatch && areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
+    const focusMatch = !focusId || String(post.id) === focusId || (post.allIds || []).map(String).includes(focusId);
+    return focusMatch && cityMatch && areaMatch && searchMatch && categoryMatch && emergencyMatch && myPostsMatch;
   });
 
   // reports from the chosen place come first (stable sort keeps newest-first inside each group)
@@ -453,6 +456,18 @@ function Feed() {
       </nav>
 
       <div className="w-full px-6 lg:px-16 py-6">
+
+        {focusId && (
+          <div className="rounded-2xl p-4 mb-4 border border-cyan-500/30 bg-cyan-500/10 flex items-center justify-between gap-3">
+            <p className="text-cyan-200 text-sm">Showing the report you opened from a summary.</p>
+            <button
+              onClick={() => { setFocusId(''); navigate('/feed', { replace: true }); }}
+              className="bg-cyan-500/20 text-cyan-200 px-4 py-2 rounded-full text-xs font-bold hover:bg-cyan-500/30 transition whitespace-nowrap"
+            >
+              Show all reports
+            </button>
+          </div>
+        )}
 
         {/* NEW REPORTS (real count since your last visit) */}
         {alerts && !alertsDismissed && (

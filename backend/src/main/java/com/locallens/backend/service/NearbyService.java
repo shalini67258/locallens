@@ -124,7 +124,7 @@ public class NearbyService {
         sb.append("Hi ").append(user.getName()).append(",\n\n");
         sb.append("Welcome to ").append(city).append(". Here is what neighbours have reported within ")
             .append(radiusKm).append(" km of you:\n\n");
-        sb.append(s.get("summary")).append("\n\n");
+        sb.append(String.valueOf(s.get("summary")).replaceAll("\\s*\\[\\d{1,2}\\]", "")).append("\n\n");
 
         if (s.get("highlights") instanceof List<?> items && !items.isEmpty()) {
             sb.append("Most important reports:\n");

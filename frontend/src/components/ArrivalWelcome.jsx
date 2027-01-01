@@ -77,7 +77,7 @@ function ArrivalWelcome() {
         <p className="text-gray-300 text-sm mt-3 animate-pulse">Reading the latest reports around you...</p>
       ) : (
         <>
-          <p className="text-gray-300 text-sm mt-3">{summary.summary}</p>
+          <p className="text-gray-300 text-sm mt-3">{String(summary.summary).replace(/\s*\[\d{1,2}\]/g, '')}</p>
 
           {summary.highlights?.length > 0 && (
             <ul className="mt-3 space-y-1">

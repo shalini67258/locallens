@@ -113,6 +113,23 @@ public class AiService {
     // 2. CHATBOT
     // ============================================================
 
+    // A short summary of NUMBERED reports, citing them as [1], [2]. The caller checks the answer against the reports
+    // before showing it, so anything invented is thrown away.
+    public String summarizeIncidents(String placeLabel, String numberedData) {
+        String prompt = UNTRUSTED
+            + "You summarise community reports for " + placeLabel + " in an Indian app called LocalLens. "
+            + "Below are numbered incidents. Write 2 to 4 short plain sentences covering the most important alerts, "
+            + "traffic, public issues and events, whichever are present. "
+            + "After each fact, cite the incident number in square brackets, for example [2]. "
+            + "Use ONLY facts written in the incidents. Never mention police, authorities, the fire brigade, investigations, "
+            + "causes, times or numbers that are not written there. Do not give advice. "
+            + "Say 'reported' rather than stating things as confirmed. "
+            + "If the incidents are too few or too vague to say more, say so in one short sentence.\n"
+            + "Incidents:\n" + numberedData;
+
+        return callGroq(prompt, 260, 0.1);
+    }
+
     public String chatAnswer(String data, String question, String previous) {
         StringBuilder user = new StringBuilder();
         user.append("DATA (reports from the last 7 days):\n").append(data == null ? "" : data).append("\n");

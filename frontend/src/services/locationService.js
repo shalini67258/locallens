@@ -81,10 +81,22 @@ export const parseAddress = (a = {}, fallbackName = '') => {
   const city = cleanName(
     a.city || a.town || a.municipality || a.village || a.state_district || a.county || fallbackName || a.state
   );
-  const rawArea = cleanName(
-    a.suburb || a.neighbourhood || a.city_district || a.quarter || a.hamlet || (a.village && a.village !== city ? a.village : '')
-  );
-  return { city, area: rawArea && !same(rawArea, city) ? rawArea : '', state: a.state || '' };
+  const below = (v) => {
+    const n = cleanName(v || '');
+    return n && !same(n, city) ? n : '';
+  };
+  const suburb = below(a.suburb || a.city_district);
+  const small = below(a.neighbourhood || a.quarter || a.hamlet || (a.village && a.village !== city ? a.village : ''));
+  const area = suburb || small;                                        // the best place name below the city
+  const neighbourhood = suburb && small && !same(small, suburb) ? small : '';
+  const district = cleanName(a.state_district || a.county || '');
+  return {
+    city,
+    area,
+    neighbourhood,
+    district: district && !same(district, city) ? district : '',
+    state: a.state || '',
+  };
 };
 
 export const labelFor = (place) => {

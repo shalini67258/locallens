@@ -10,16 +10,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Predicate;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.locallens.backend.model.Post;
 import com.locallens.backend.repository.PostRepository;
+import com.locallens.backend.service.PlaceMatcher.Query;
+import com.locallens.backend.service.PlaceMatcher.Where;
 
-// The summary for ONE area (a city, a state, all of India) or for a circle around a position.
-// Every number is counted from real reports. The AI only writes the 2 to 3 sentence narrative from those reports.
+// A summary for ONE place (area, locality, city, district, state, all of India) or for a circle around a position.
+// The order is always the same: 1) choose only the reports that belong to the place, 2) count and group them,
+// 3) let the AI word it (only when there are enough reports), 4) check the wording against the reports.
 @Service
 public class SummaryService {
 
@@ -32,43 +34,35 @@ public class SummaryService {
     @Autowired
     private AiService aiService;
 
-    // look at the last 7 days; if there is nothing, widen step by step up to a year
-    private static final int[] WINDOWS_DAYS = {7, 30, 90, 365};
-    private static final long CACHE_MS = 10 * 60 * 1000L;   // reuse a narrative for 10 minutes
+    private static final int[] WINDOWS_DAYS = {7, 30, 90, 365};   // the newest period that has any report is used
+    private static final long CACHE_MS = 30 * 60 * 1000L;         // an AI wording is reused for 30 minutes, by everyone
+    private static final int MIN_FOR_AI = 3;                      // fewer incidents than this: no AI, plain summary
+    private static final int PROMPT_ITEMS = 8;
+    private static final int PER_SECTION = 5;
+    private static final int MAX_SOURCES = 12;
     private static final int MAX_GROUPS = 6;
-    private static final int MAX_HIGHLIGHTS = 4;
 
-    private record Cached(String narrative, int incidents, LocalDateTime newest, long savedAt) {
-    }
-
-    private record Found(List<Post> posts, int days) {
+    private record Cached(String narrative, long savedAt) {
     }
 
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
-    // area = "" / "all" / "all india"  ->  whole country;  anything else = place text, e.g. "Hyderabad" or "Telangana"
+    // free text such as a saved home city ("Hyderabad"), or all of India
     public Map<String, Object> summarize(String areaParam) {
         String raw = areaParam == null ? "" : areaParam.trim();
-        boolean all = isAll(raw);
-        String key = all ? "all" : raw.toLowerCase();
-        String place = all ? "All India" : raw;
+        if (isAll(raw)) return build(new Query("all", "", "", "", "", null, null, 0), "All India");
+        return build(new Query("any", raw, "", "", "", null, null, 0), raw);
+    }
 
-        List<Post> everything = postRepository.findAllByOrderByCreatedAtDesc();
-        Found found = pick(everything, p -> all || (p.getArea() != null && p.getArea().toLowerCase().contains(key)));
-
-        if (found.posts().isEmpty()) {
-            return emptyReply(place, "No reports in " + place + " yet. Be the first to post an update!");
-        }
-
-        // the title says where this is, for example "Hyderabad, Telangana"
-        String label = place;
-        if (!all) {
-            String state = mostCommonState(found.posts());
-            if (!state.isEmpty() && !state.equalsIgnoreCase(place) && !place.toLowerCase().contains(state.toLowerCase())) {
-                label = place + ", " + state;
-            }
-        }
-        return assemble(found.posts(), found.days(), label, key, all);
+    // one exact level: "area", "locality", "city", "district" or "state"
+    public Map<String, Object> summarizePlace(Query q) {
+        boolean hasState = q.state() != null && !q.state().isBlank();
+        String label = switch (q.level()) {
+            case "area", "locality" -> q.name() + (q.city() == null || q.city().isBlank() ? "" : ", " + q.city());
+            case "city", "district" -> q.name() + (hasState ? ", " + q.state() : "");
+            default -> q.name();
+        };
+        return build(q, label);
     }
 
     // reports inside a circle around a position. The position is rounded to about 1 km and is used only for this
@@ -79,25 +73,20 @@ public class SummaryService {
         String where = placeLabel == null || placeLabel.isBlank() ? "you" : placeLabel;
         String label = "within " + radiusKm + " km of " + where;
 
-        List<Post> everything = postRepository.findAllByOrderByCreatedAtDesc();
-        Found found = pick(everything, p -> GeoUtil.within(clat, clng, p.getLatitude(), p.getLongitude(), radiusKm));
+        Map<String, Object> result = build(new Query("nearby", "", "", "", "", clat, clng, radiusKm), label);
 
         // reports in this city that are still waiting to be placed on the map
         long pending = 0;
         String cityKey = city == null ? "" : city.trim().toLowerCase();
         if (!cityKey.isEmpty()) {
             LocalDateTime since = LocalDateTime.now().minusDays(30);
-            for (Post p : everything) {
+            for (Post p : postRepository.findAllByOrderByCreatedAtDesc()) {
                 if (p.getLatitude() == null && p.getCreatedAt() != null && p.getCreatedAt().isAfter(since)
                         && p.getArea() != null && p.getArea().toLowerCase().contains(cityKey)) {
                     pending++;
                 }
             }
         }
-
-        Map<String, Object> result = found.posts().isEmpty()
-            ? emptyReply(label, "No reports " + label + " yet.")
-            : assemble(found.posts(), found.days(), label, "near:" + clat + ":" + clng + ":" + radiusKm, false);
         result.put("radiusKm", radiusKm);
         result.put("pendingLocation", pending);
         return result;
@@ -110,24 +99,59 @@ public class SummaryService {
             || a.equalsIgnoreCase("india");
     }
 
-    // ---------------- building the answer ----------------
+    // ---------------------------------------------------------------- the engine
 
-    private Found pick(List<Post> everything, Predicate<Post> match) {
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> build(Query query, String label0) {
+        List<Post> everything = postRepository.findAllByOrderByCreatedAtDesc();
+        List<Where> wheres = new ArrayList<>();
+        for (Post p : everything) wheres.add(new Where(p.getArea(), p.getLatitude(), p.getLongitude()));
+
+        // a city's centre is learned from reports that name it (so places without the city in their text are still included)
+        Query q = query;
+        if (q.lat() == null && ("city".equals(q.level()) || "any".equals(q.level())) && !PlaceMatcher.isStateName(q.name())) {
+            double[] center = PlaceMatcher.deriveCenter(wheres, q.name());
+            if (center != null) q = q.withCenter(center[0], center[1]);
+        }
+        String matchedBy = PlaceMatcher.describe(q);
+
+        // 1) ONLY the reports that belong to this place
+        List<Post> posts = new ArrayList<>();
+        int days = WINDOWS_DAYS[WINDOWS_DAYS.length - 1];
         for (int d : WINDOWS_DAYS) {
             LocalDateTime since = LocalDateTime.now().minusDays(d);
             List<Post> found = new ArrayList<>();
-            for (Post p : everything) {
+            for (int i = 0; i < everything.size(); i++) {
+                Post p = everything.get(i);
                 if (p.getCreatedAt() == null || !p.getCreatedAt().isAfter(since)) continue;
-                if (match.test(p)) found.add(p);
+                if (PlaceMatcher.matches(q, wheres.get(i))) found.add(p);
             }
-            if (!found.isEmpty()) return new Found(found, d);
+            if (!found.isEmpty()) {
+                posts = found;
+                days = d;
+                break;
+            }
         }
-        return new Found(new ArrayList<>(), WINDOWS_DAYS[WINDOWS_DAYS.length - 1]);
-    }
+        if (posts.isEmpty()) return emptyReply(label0, matchedBy);
 
-    private Map<String, Object> assemble(List<Post> posts, int days, String label, String cacheKey, boolean all) {
-        // one incident = one entry, however many people reported it
+        String label = label0;
+        boolean wholeCountry = "all".equals(q.level());
+        if (("any".equals(q.level()) || "city".equals(q.level())) && (q.state() == null || q.state().isBlank())
+                && !PlaceMatcher.isStateName(q.name())) {
+            String state = mostCommonState(posts);
+            if (!state.isEmpty() && !label.toLowerCase().contains(state.toLowerCase())) label = label + ", " + state;
+        }
+
+        // 2) one incident = one entry, however many people reported it; most important first
         List<Map<String, Object>> incidents = postService.mergeSimilarPosts(posts);
+        incidents.sort(Comparator
+            .comparingInt((Map<String, Object> m) -> "High".equals(m.get("severity")) ? 0 : 1)
+            .thenComparing((Map<String, Object> m) -> -num(m.get("trustScore")))
+            .thenComparing((Map<String, Object> m) -> createdAt(m),
+                Comparator.nullsLast(Comparator.<LocalDateTime>reverseOrder())));
+
+        Map<String, List<Map<String, Object>>> bySection = new LinkedHashMap<>();
+        for (SummarySections.Section s : SummarySections.ORDER) bySection.put(s.key(), new ArrayList<>());
 
         Map<String, Integer> categoryCount = new LinkedHashMap<>();
         Map<String, String> categoryEmoji = new HashMap<>();
@@ -140,22 +164,40 @@ public class SummaryService {
 
         for (Map<String, Object> inc : incidents) {
             String category = str(inc.get("category"));
+            bySection.get(SummarySections.sectionOf(category)).add(inc);
             categoryCount.merge(category, 1, Integer::sum);
             categoryEmoji.putIfAbsent(category, str(inc.get("emoji")));
 
-            // for a city or a circle: group by locality. For All India: group by state.
-            String group = all ? nonEmpty(stateOf(str(inc.get("area"))), "Unknown") : locality(str(inc.get("area")));
+            String group = wholeCountry ? nonEmpty(stateOf(str(inc.get("area"))), "Unknown") : locality(str(inc.get("area")));
             groupCount.merge(group, 1, Integer::sum);
             groupCategories.computeIfAbsent(group, k -> new LinkedHashSet<>()).add(category);
-
             if ("High".equals(inc.get("severity"))) {
                 high++;
                 groupHigh.merge(group, 1, Integer::sum);
             }
             if ("Emergency".equals(category)) emergencies++;
-
             String verdict = str(inc.get("verdict"));
             if ("Likely Happening".equals(verdict) || "Very Likely Happening".equals(verdict)) verified++;
+        }
+
+        List<Map<String, Object>> sections = new ArrayList<>();
+        List<Map<String, Object>> sources = new ArrayList<>();      // numbered: these are the [1], [2] the wording cites
+        for (SummarySections.Section s : SummarySections.ORDER) {
+            List<Map<String, Object>> list = bySection.get(s.key());
+            if (list.isEmpty()) continue;
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (Map<String, Object> inc : list) {
+                if (items.size() >= PER_SECTION || sources.size() >= MAX_SOURCES) break;
+                Map<String, Object> item = item(inc, sources.size() + 1);
+                items.add(item);
+                sources.add(item);
+            }
+            Map<String, Object> sec = new LinkedHashMap<>();
+            sec.put("key", s.key());
+            sec.put("title", s.title());
+            sec.put("count", list.size());
+            sec.put("items", items);
+            sections.add(sec);
         }
 
         List<Map<String, Object>> categories = new ArrayList<>();
@@ -182,138 +224,180 @@ public class SummaryService {
                 localities.add(m);
             });
 
-        // most important first: high priority, then most trusted, then newest
-        List<Map<String, Object>> sorted = new ArrayList<>(incidents);
-        sorted.sort(Comparator
-            .comparingInt((Map<String, Object> m) -> "High".equals(m.get("severity")) ? 0 : 1)
-            .thenComparing((Map<String, Object> m) -> -num(m.get("trustScore")))
-            .thenComparing((Map<String, Object> m) -> createdAt(m),
-                Comparator.nullsLast(Comparator.<LocalDateTime>reverseOrder())));
-
         List<Map<String, Object>> highlights = new ArrayList<>();
-        for (Map<String, Object> inc : sorted) {
-            if (highlights.size() >= MAX_HIGHLIGHTS) break;
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("category", inc.get("category"));
-            m.put("emoji", inc.get("emoji"));
-            m.put("locality", locality(str(inc.get("area"))));
-            m.put("content", inc.get("content"));
-            m.put("severity", inc.get("severity"));
-            m.put("verdict", inc.get("verdict"));
-            m.put("trustScore", inc.get("trustScore"));
-            m.put("reportCount", inc.get("reportCount"));
-            m.put("createdAt", inc.get("createdAt"));
-            highlights.add(m);
+        for (Map<String, Object> inc : incidents) {
+            if (highlights.size() >= 4) break;
+            highlights.add(item(inc, 0));
         }
 
-        // the narrative: AI from the real reports, else plain facts
-        LocalDateTime newest = posts.get(0).getCreatedAt();
-        String narrative;
-        boolean usedAi;
+        // 3) the wording: AI only when there are enough reports, and only if it passes the check
+        String plain = plainSummary(label, incidents.size(), posts.size(), sections);
+        String narrative = plain;
+        boolean usedAi = false;
+        boolean aiRejected = false;
         boolean fromCache = false;
 
-        Cached hit = cache.get(cacheKey);
-        if (hit != null
-                && hit.incidents() == incidents.size()
-                && hit.newest() != null && hit.newest().equals(newest)
-                && System.currentTimeMillis() - hit.savedAt() < CACHE_MS) {
-            narrative = hit.narrative();
-            usedAi = true;
-            fromCache = true;
-        } else {
-            String ai = aiService.summarizeArea(representativePosts(posts, incidents), label, incidents.size());
-            if (ai != null) {
-                if (cache.size() > 500) cache.clear();
-                cache.put(cacheKey, new Cached(ai, incidents.size(), newest, System.currentTimeMillis()));
-                narrative = ai;
+        if (incidents.size() >= MIN_FOR_AI) {
+            String block = promptBlock(label, days, incidents.size(), sources);
+            int citable = Math.min(sources.size(), PROMPT_ITEMS);
+            String cacheKey = label + "|" + q.level() + "|" + fingerprint(sources, incidents.size());
+
+            Cached hit = cache.get(cacheKey);
+            if (hit != null && System.currentTimeMillis() - hit.savedAt() < CACHE_MS) {
+                narrative = hit.narrative();
                 usedAi = true;
+                fromCache = true;
             } else {
-                narrative = factsSentence(label, incidents.size(), posts.size(), categories, localities, high, all);
-                usedAi = false;
+                String ai = aiService.summarizeIncidents(label, block);
+                if (ai != null && NarrativeGuard.acceptable(ai, block, citable)) {
+                    if (cache.size() > 500) cache.clear();
+                    narrative = ai.trim();
+                    cache.put(cacheKey, new Cached(narrative, System.currentTimeMillis()));
+                    usedAi = true;
+                } else {
+                    aiRejected = ai != null;    // wording did not match the reports: the plain summary is used
+                }
             }
+        }
+
+        // 4) be honest about how much there is to go on
+        List<String> notes = new ArrayList<>();
+        String confidence = incidents.size() >= MIN_FOR_AI ? "good" : "limited";
+        if (incidents.size() < MIN_FOR_AI) {
+            notes.add("Only " + incidents.size() + (incidents.size() == 1 ? " incident was" : " incidents were")
+                + " found here, so this summary may be incomplete.");
+        }
+        if (days > 7) {
+            notes.add("Nothing was reported in the last 7 days, so reports from the last " + (days == 365 ? "year" : days + " days") + " are shown.");
+        }
+        if (aiRejected) {
+            notes.add("The AI wording did not match the reports, so the summary below was built directly from them.");
+        }
+
+        List<Map<String, Object>> sourcesOut = new ArrayList<>();
+        for (Map<String, Object> s : sources) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("n", s.get("n"));
+            m.put("id", s.get("id"));
+            m.put("title", shorten(str(s.get("content")), 90));
+            m.put("category", s.get("category"));
+            m.put("locality", s.get("locality"));
+            m.put("link", s.get("link"));
+            sourcesOut.add(m);
         }
 
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("area", label);
         r.put("summary", narrative);
-        r.put("count", incidents.size());        // distinct incidents
-        r.put("reports", posts.size());          // individual reports
+        r.put("count", incidents.size());                 // distinct incidents
+        r.put("reports", posts.size());                   // individual reports
         r.put("window", "last " + (days == 365 ? "year" : days + " days"));
+        r.put("newestAt", posts.get(0).getCreatedAt());
+        r.put("matchedBy", matchedBy);
+        r.put("confidence", confidence);
+        r.put("note", String.join(" ", notes));
         r.put("emergencies", emergencies);
         r.put("verified", verified);
         r.put("highPriority", high);
         r.put("categories", categories);
-        r.put("localities", localities);         // localities for a city or circle, states for All India
+        r.put("localities", localities);
+        r.put("sections", sections);
+        r.put("sources", sourcesOut);
         r.put("highlights", highlights);
         r.put("usedAi", usedAi);
         r.put("cached", fromCache);
         return r;
     }
 
-    private Map<String, Object> emptyReply(String label, String message) {
+    private Map<String, Object> emptyReply(String label, String matchedBy) {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("area", label);
-        r.put("summary", message);
+        r.put("summary", "No reports were found for " + label + ". Nothing is shown because nothing has been reported, and nothing has been guessed.");
         r.put("count", 0);
         r.put("reports", 0);
-        r.put("window", "no reports yet");
+        r.put("window", "no reports");
+        r.put("newestAt", null);
+        r.put("matchedBy", matchedBy);
+        r.put("confidence", "none");
+        r.put("note", "Be the first to post an update for this place.");
         r.put("emergencies", 0);
         r.put("verified", 0);
         r.put("highPriority", 0);
         r.put("categories", new ArrayList<>());
         r.put("localities", new ArrayList<>());
+        r.put("sections", new ArrayList<>());
+        r.put("sources", new ArrayList<>());
         r.put("highlights", new ArrayList<>());
         r.put("usedAi", false);
         r.put("cached", false);
         return r;
     }
 
-    // the first report of every incident, so the AI never reads the same thing twice
-    private List<Post> representativePosts(List<Post> posts, List<Map<String, Object>> incidents) {
-        Map<Long, Post> byId = new HashMap<>();
-        for (Post p : posts) byId.put(p.getId(), p);
-
-        List<Post> list = new ArrayList<>();
-        for (Map<String, Object> inc : incidents) {
-            if (inc.get("id") instanceof Long id && byId.containsKey(id)) list.add(byId.get(id));
-        }
-        return list.isEmpty() ? posts : list;
+    private Map<String, Object> item(Map<String, Object> inc, int n) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("n", n);
+        m.put("id", inc.get("id"));
+        m.put("category", inc.get("category"));
+        m.put("emoji", inc.get("emoji"));
+        m.put("locality", locality(str(inc.get("area"))));
+        m.put("content", inc.get("content"));
+        m.put("severity", inc.get("severity"));
+        m.put("verdict", inc.get("verdict"));
+        m.put("trustScore", inc.get("trustScore"));
+        m.put("reportCount", inc.get("reportCount"));
+        m.put("createdAt", inc.get("createdAt"));
+        m.put("link", "/feed?post=" + inc.get("id"));
+        return m;
     }
 
-    // used only when the AI is unreachable: plain facts counted from the real reports
-    private String factsSentence(String label, int incidents, int reports,
-                                 List<Map<String, Object>> categories, List<Map<String, Object>> groups,
-                                 int high, boolean all) {
-        StringBuilder top = new StringBuilder();
-        for (int i = 0; i < Math.min(3, categories.size()); i++) {
-            if (i > 0) top.append(", ");
-            top.append(categories.get(i).get("count")).append(" ").append(categories.get(i).get("category"));
+    // the exact text the AI is given. The same text is used to check what it wrote.
+    private String promptBlock(String label, int days, int total, List<Map<String, Object>> sources) {
+        StringBuilder b = new StringBuilder();
+        b.append("Place: ").append(label).append('\n');
+        b.append("Incidents: ").append(total).append('\n');
+        b.append("Period: last ").append(days == 365 ? "year" : days + " days").append('\n');
+        for (int i = 0; i < Math.min(sources.size(), PROMPT_ITEMS); i++) {
+            Map<String, Object> s = sources.get(i);
+            int reports = num(s.get("reportCount"));
+            b.append(s.get("n")).append(". [").append(s.get("category")).append("] ").append(s.get("locality")).append(": ")
+                .append(shorten(str(s.get("content")).replace('\n', ' '), 200))
+                .append(" (").append(reports).append(reports == 1 ? " report, " : " reports, ").append(s.get("verdict")).append(")\n");
         }
+        return b.toString();
+    }
 
+    // used when there is too little to give the AI, or when the AI's wording was refused: built straight from the reports
+    @SuppressWarnings("unchecked")
+    private String plainSummary(String label, int incidents, int reports, List<Map<String, Object>> sections) {
         StringBuilder s = new StringBuilder();
         s.append(label).append(" has ").append(incidents).append(incidents == 1 ? " incident" : " incidents")
-            .append(" (from ").append(reports).append(reports == 1 ? " report" : " reports").append("): ")
-            .append(top).append(".");
-        if (!groups.isEmpty()) {
-            s.append(all ? " Most reports come from " : " Most reports come from the ")
-                .append(groups.get(0).get("name")).append(all ? "." : " area.");
-        }
-        if (high > 0) {
-            s.append(" ").append(high).append(high == 1 ? " is" : " are").append(" rated high priority.");
+            .append(" (from ").append(reports).append(reports == 1 ? " report" : " reports").append(").");
+        for (Map<String, Object> sec : sections) {
+            List<Map<String, Object>> items = (List<Map<String, Object>>) sec.get("items");
+            s.append(' ').append(sec.get("title")).append(": ");
+            int shown = 0;
+            for (Map<String, Object> it : items) {
+                if (shown >= 2) break;
+                if (shown++ > 0) s.append("; ");
+                s.append('"').append(shorten(str(it.get("content")).replace('\n', ' '), 70)).append("\" in ")
+                    .append(it.get("locality")).append(" [").append(it.get("n")).append(']');
+            }
+            int more = num(sec.get("count")) - shown;
+            if (more > 0) s.append(" and ").append(more).append(" more");
+            s.append('.');
         }
         return s.toString();
     }
 
+    private String fingerprint(List<Map<String, Object>> sources, int total) {
+        StringBuilder b = new StringBuilder().append(total);
+        for (Map<String, Object> s : sources) b.append(',').append(s.get("id")).append(':').append(s.get("reportCount"));
+        return Integer.toHexString(b.toString().hashCode());
+    }
+
     // "...Hyderabad, Quthbullapur mandal, Medchal-Malkajgiri, Telangana, 500055, India" -> "Telangana"
     static String stateOf(String area) {
-        if (area == null) return "";
-        List<String> parts = new ArrayList<>();
-        for (String p : area.split(",")) {
-            String t = p.trim();
-            if (!t.isEmpty()) parts.add(t);
-        }
-        if (!parts.isEmpty() && parts.get(parts.size() - 1).equalsIgnoreCase("India")) parts.remove(parts.size() - 1);
-        if (!parts.isEmpty() && parts.get(parts.size() - 1).matches("\\d{5,6}")) parts.remove(parts.size() - 1);
+        List<String> parts = PlaceMatcher.tokens(area);
         return parts.isEmpty() ? "" : parts.get(parts.size() - 1);
     }
 
@@ -321,7 +405,7 @@ public class SummaryService {
         Map<String, Integer> count = new HashMap<>();
         for (Post p : posts) {
             String s = stateOf(p.getArea());
-            if (!s.isEmpty()) count.merge(s, 1, Integer::sum);
+            if (!s.isEmpty() && PlaceMatcher.isStateName(s)) count.merge(s, 1, Integer::sum);
         }
         String best = "";
         int max = 0;
@@ -341,6 +425,11 @@ public class SummaryService {
     private static String locality(String area) {
         if (area == null || area.isBlank()) return "Unknown";
         return area.split(",")[0].trim();
+    }
+
+    private static String shorten(String text, int max) {
+        String t = text == null ? "" : text.trim();
+        return t.length() <= max ? t : t.substring(0, max - 3).trim() + "...";
     }
 
     private static String str(Object o) {
